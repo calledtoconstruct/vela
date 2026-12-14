@@ -428,6 +428,8 @@ static bool saveSpace(QString title) {
     return false;
   QJsonArray pages;
   for (int j = 0; j < tabs->count(); j++) {
+    if (engineTab::isEngineTab(tabs->widget(j)))
+      continue;
     auto u = QUrl(tabUrl(j));
     if ((u.scheme() == "http" || u.scheme() == "https") &&
         !u.host().isEmpty() && u.userInfo().isEmpty())
@@ -558,17 +560,19 @@ static void initLibrary() {
                      if (at < 0)
                        return;
                      bool on = tabs->widget(at)->property("pinned").toBool();
-                     auto pin = m.addAction(on ? "Unpin tab" : "Pin tab");
+                     auto pin = engineTab::isEngineTab(tabs->widget(at))
+                                    ? nullptr
+                                    : m.addAction(on ? "Unpin tab" : "Pin tab");
                      auto group = m.addAction("Move to group…");
                      auto close = m.addAction("Close tab");
                      auto choice = m.exec(rail->viewport()->mapToGlobal(pos));
                      int j = indexById(key);
                      if (j < 0)
                        return;
-                     if (choice == pin)
+                     if (pin && choice == pin)
                        setPinned(tabs->widget(j), !on);
                      if (choice == close)
-                       post(2, key, tabUrl(j));
+                       closeTabWidget(tabs->widget(j));
                      if (choice == group) {
                        tabs->setCurrentIndex(j);
                        groupCurrent();

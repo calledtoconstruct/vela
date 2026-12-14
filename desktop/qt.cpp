@@ -26,7 +26,12 @@ static QLineEdit *bar;
 static QWebEngineProfile *profile;
 static bool testMode;
 static bool touchMode;
-static std::function<void()> refreshHistoryTools;
+#include "engine_tab.hpp"
+static engineTab::EngineTab *currentEngineTab() {
+  return tabs ? engineTab::asEngineTab(tabs->currentWidget()) : nullptr;
+}
+static std::function<void()> syncNavTools;
+static void closeTabWidget(QWidget *page);
 static QWebEngineView *view() {
   return qobject_cast<QWebEngineView *>(tabs->currentWidget());
 }
@@ -42,6 +47,8 @@ static void address() {
     bar->setText(view()->url().toString() == "about:blank"
                      ? QString()
                      : view()->url().toDisplayString());
+  else if (auto eng = currentEngineTab())
+    bar->setText(eng->currentUrl());
   else
     bar->clear();
 }
@@ -124,10 +131,71 @@ static void closeButton(QWidget *page) {
       setPinned(page, false);
       return;
     }
-    int j = tabs->indexOf(page);
-    if (j >= 0)
-      post(2, page->property("id").toInt(), tabUrl(j));
+    closeTabWidget(page);
   });
+}
+static void closeTabWidget(QWidget *page) {
+  if (!page)
+    return;
+  int j = tabs->indexOf(page);
+  if (j < 0)
+    return;
+  if (auto eng = engineTab::asEngineTab(page)) {
+    eng->closeEngine();
+    tabs->removeTab(j);
+    QTimer::singleShot(0, win, refreshRail);
+    eng->deleteLater();
+    if (tabs->count() == 0)
+      post(1, 0);
+    return;
+  }
+  post(2, page->property("id").toInt(), tabUrl(j));
+}
+static void openEngineTabFromEnv() {
+  const QString raw = qEnvironmentVariable("VELA_ENGINE_TAB").trimmed();
+  if (raw.isEmpty())
+    return;
+  QUrl url;
+  if (!engineTab::isLoopbackUrl(raw, &url)) {
+    qWarning() << "Vela Engine: rejected non-loopback VELA_ENGINE_TAB:" << raw;
+    return;
+  }
+  auto *eng = new engineTab::EngineTab(tabs);
+  const int idx = tabs->addTab(eng, sail(), eng->tabDisplayTitle());
+  tabs->setTabToolTip(idx, "Vela Engine (ephemeral live tab) · " +
+                               url.toDisplayString());
+  closeButton(eng);
+  eng->onStateChanged = [eng = QPointer<engineTab::EngineTab>(eng)] {
+    if (!eng)
+      return;
+    const int j = tabs->indexOf(eng);
+    if (j >= 0) {
+      tabs->setTabText(j, eng->tabDisplayTitle().replace("&", "&&"));
+      tabs->setTabToolTip(j, "Vela Engine (ephemeral live tab) · " +
+                                 eng->currentUrl());
+      tabName(eng);
+    }
+    if (tabs->currentWidget() == eng) {
+      address();
+      if (syncNavTools)
+        syncNavTools();
+    }
+    refreshRail();
+  };
+  eng->onCloseRequested = [eng = QPointer<engineTab::EngineTab>(eng)] {
+    if (eng)
+      closeTabWidget(eng);
+  };
+  QObject::connect(qApp, &QCoreApplication::aboutToQuit, eng,
+                   [eng = QPointer<engineTab::EngineTab>(eng)] {
+                     if (eng)
+                       eng->closeEngine();
+                   });
+  tabs->setCurrentWidget(eng);
+  eng->startWithBinary(qEnvironmentVariable("VELA_ENGINE_BIN"), url);
+  refreshRail();
+  if (syncNavTools)
+    syncNavTools();
 }
 static void orderPins() {
   int pos = 0;
@@ -139,7 +207,8 @@ static void orderPins() {
     }
 }
 static void setPinned(QWidget *page, bool on) {
-  if (!page || page->property("pinned").toBool() == on)
+  if (!page || engineTab::isEngineTab(page) ||
+      page->property("pinned").toBool() == on)
     return;
   int j = tabs->indexOf(page);
   if (j < 0)
@@ -248,15 +317,16 @@ extern "C" void action(int c, int i, const char *text) {
   if (c == 3)
     for (int j = 0; j < tabs->count(); j++)
       if (tabs->widget(j)->property("id").toInt() == i &&
-          !qobject_cast<QWebEngineView *>(tabs->widget(j)))
+          !qobject_cast<QWebEngineView *>(tabs->widget(j)) &&
+          !engineTab::isEngineTab(tabs->widget(j)))
         replace = j;
   if (c == 1 || replace >= 0) {
     auto v = new QWebEngineView(profile, tabs);
     siteZoom::watch(v);
     for (auto action : {QWebEnginePage::Back, QWebEnginePage::Forward})
       QObject::connect(v->pageAction(action), &QAction::changed, v, [v] {
-        if (v == view() && refreshHistoryTools)
-          refreshHistoryTools();
+        if (v == view() && syncNavTools)
+          syncNavTools();
       });
     v->setProperty("id", i);
     daily::watch(v);
@@ -594,16 +664,22 @@ extern "C" int ui(bool priv, bool smoke) {
   auto backTool = btn("back", "Back", [] {
     if (view())
       view()->back();
+    else if (auto eng = currentEngineTab())
+      eng->goBack();
   });
   auto forwardTool = btn("next", "Forward", [] {
     if (view())
       view()->forward();
+    else if (auto eng = currentEngineTab())
+      eng->goForward();
   });
   if (touchBar)
     touchBar->secondary << forwardTool;
   auto reloadTool = btn("reload", "Reload", [] {
     if (view())
       view()->reload();
+    else if (auto eng = currentEngineTab())
+      eng->reload();
   });
   selector = new Tool("search", bar);
   if (touchMode)
@@ -622,8 +698,12 @@ extern "C" int ui(bool priv, bool smoke) {
   go->setProperty("option", "Go to address");
   go->setAccessibleName("Go to address");
   go->setToolTip("Go to address    Enter");
-  QObject::connect(go, &QPushButton::clicked, &w,
-                   [] { post(3, id(), bar->text()); });
+  QObject::connect(go, &QPushButton::clicked, &w, [] {
+    if (auto eng = currentEngineTab())
+      eng->navigate(bar->text());
+    else
+      post(3, id(), bar->text());
+  });
   auto inside = new QHBoxLayout(bar);
   inside->setContentsMargins(2, 0, 2, 0);
   inside->addWidget(selector);
@@ -656,6 +736,8 @@ extern "C" int ui(bool priv, bool smoke) {
   item("Save page as Markdown…", "Ctrl+Shift+M", markdown::save);
   item("Save page as PDF…", "Ctrl+P", daily::exportPdf);
   item("Duplicate tab", "Ctrl+Shift+K", [] {
+    if (currentEngineTab())
+      return;
     auto u = tabUrl(tabs->currentIndex());
     if (u.isEmpty())
       post(1, 0);
@@ -680,8 +762,9 @@ extern "C" int ui(bool priv, bool smoke) {
   pin->setShortcut(QKeySequence("Ctrl+Shift+Y"));
   w.addAction(pin);
   QObject::connect(menu, &QMenu::aboutToShow, &w, [pin] {
-    pin->setChecked(tabs->currentWidget() &&
-                    tabs->currentWidget()->property("pinned").toBool());
+    auto current = tabs->currentWidget();
+    pin->setEnabled(current && !engineTab::isEngineTab(current));
+    pin->setChecked(current && current->property("pinned").toBool());
   });
   QObject::connect(pin, &QAction::triggered, &w, [] {
     auto page = tabs->currentWidget();
@@ -698,7 +781,9 @@ extern "C" int ui(bool priv, bool smoke) {
         QPointer<QWidget> page = tabs->widget(j);
         bool on = page->property("pinned").toBool();
         QMenu m(win);
-        auto toggle = m.addAction(on ? "Unpin tab" : "Pin tab");
+        auto toggle = engineTab::isEngineTab(page.data())
+                          ? nullptr
+                          : m.addAction(on ? "Unpin tab" : "Pin tab");
         auto web = qobject_cast<QWebEngineView *>(page.data());
         auto sound =
             web ? m.addAction(web->page()->isAudioMuted() ? "Unmute tab"
@@ -710,10 +795,10 @@ extern "C" int ui(bool priv, bool smoke) {
           return;
         if (sound && choice == sound)
           web->page()->setAudioMuted(!web->page()->isAudioMuted());
-        else if (choice == toggle)
+        else if (toggle && choice == toggle)
           setPinned(page, !on);
         else if (choice == close)
-          post(2, page->property("id").toInt(), tabUrl(tabs->indexOf(page)));
+          closeTabWidget(page);
       });
   QObject::connect(barTabs, &QTabBar::tabMoved, &w, [] {
     QTimer::singleShot(0, win, [] {
@@ -765,8 +850,8 @@ extern "C" int ui(bool priv, bool smoke) {
   });
   item("Close tab", "Ctrl+W", [] {
     player::leave();
-    if (id())
-      post(2, id(), tabUrl(tabs->currentIndex()));
+    if (auto current = tabs->currentWidget())
+      closeTabWidget(current);
   });
   item("Focus address bar", "Ctrl+L", [] {
     player::leave();
@@ -776,6 +861,8 @@ extern "C" int ui(bool priv, bool smoke) {
   item("Reload", "Ctrl+R", [] {
     if (view())
       view()->reload();
+    else if (auto eng = currentEngineTab())
+      eng->reload();
   });
   auto findBar = new FindBar(box);
   l->addWidget(findBar);
@@ -827,11 +914,14 @@ extern "C" int ui(bool priv, bool smoke) {
     row->insertWidget(row->indexOf(mb), extButton);
     QObject::connect(extButton, &QPushButton::clicked, &w, addons::show);
   }
-  QObject::connect(bar, &QLineEdit::returnPressed, &w,
-                   [] { post(3, id(), bar->text()); });
-  QObject::connect(tabs, &QTabWidget::tabCloseRequested, &w, [](int j) {
-    post(2, tabs->widget(j)->property("id").toInt(), tabUrl(j));
+  QObject::connect(bar, &QLineEdit::returnPressed, &w, [] {
+    if (auto eng = currentEngineTab())
+      eng->navigate(bar->text());
+    else
+      post(3, id(), bar->text());
   });
+  QObject::connect(tabs, &QTabWidget::tabCloseRequested, &w,
+                   [](int j) { closeTabWidget(tabs->widget(j)); });
   QObject::connect(tabs, &QTabWidget::currentChanged, &w, [] {
     address();
     auto current = tabs->currentWidget();
@@ -878,16 +968,20 @@ extern "C" int ui(bool priv, bool smoke) {
   showRail(number("vertical", 0));
   auto updateTools = [=] {
     auto v = view();
-    backTool->setEnabled(v && v->history()->canGoBack());
-    forwardTool->setEnabled(v && v->history()->canGoForward());
-    reloadTool->setEnabled(v != nullptr);
+    auto eng = currentEngineTab();
+    backTool->setEnabled((v && v->history()->canGoBack()) ||
+                         (eng && eng->isRunning()));
+    forwardTool->setEnabled((v && v->history()->canGoForward()) ||
+                            (eng && eng->isRunning()));
+    reloadTool->setEnabled(v != nullptr || (eng && eng->isRunning()));
   };
+  syncNavTools = updateTools;
   QObject::connect(tabs, &QTabWidget::currentChanged, &w, updateTools);
-  refreshHistoryTools = updateTools;
   QObject::connect(&app, &QCoreApplication::aboutToQuit, &w,
-                   [] { refreshHistoryTools = {}; });
+                   [] { syncNavTools = {}; });
   QObject::connect(bar, &QLineEdit::textChanged, &w, updateTools);
   post(0, 0);
+  QTimer::singleShot(0, &w, [] { openEngineTabFromEnv(); });
   updateTools();
 #ifdef VELA_UI_TESTS
 #include "tests/browser.hpp"

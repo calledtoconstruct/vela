@@ -26,6 +26,8 @@ static void save(bool clean = false) {
   int active = 0;
   if (number("recovery", 1))
     for (int j = 0; j < tabs->count(); ++j) {
+      if (engineTab::isEngineTab(tabs->widget(j)))
+        continue;
       QUrl u(tabUrl(j));
       if (!webPage(u) || u.toEncoded().size() > 8192)
         continue;
@@ -200,14 +202,20 @@ static void shortcuts() {
   add("Alt+Left", [] {
     if (view())
       view()->back();
+    else if (auto eng = currentEngineTab())
+      eng->goBack();
   });
   add("Alt+Right", [] {
     if (view())
       view()->forward();
+    else if (auto eng = currentEngineTab())
+      eng->goForward();
   });
   add("F5", [] {
     if (view())
       view()->reload();
+    else if (auto eng = currentEngineTab())
+      eng->reload();
   });
   add("Ctrl+Shift+R", [] {
     if (view())
