@@ -3,13 +3,23 @@
 <p align="center">A native Linux browser built with Rust and Qt WebEngine</p>
 <p align="center"><a href="https://github.com/forgoneops/vela/actions/workflows/desktop.yml"><img src="https://github.com/forgoneops/vela/actions/workflows/desktop.yml/badge.svg?branch=main" alt="Desktop build status"></a></p>
 
-[Build the beta](#build-the-beta) · [Roadmap](ROADMAP.md) · [Vela Engine](engine/README.md) · [Testing](docs/TESTING.md) · [Contributing](CONTRIBUTING.md)
+[Build the beta](#build-the-beta) · [Changelog](CHANGELOG.md#unreleased) · [Roadmap](ROADMAP.md) · [Vela Engine](engine/README.md) · [Testing](docs/TESTING.md) · [Contributing](CONTRIBUTING.md)
 
 ![Vela's new tab page overlooking the Miami skyline](docs/desktop.png)
 
 Vela lets you search a restored session without loading every page. Press **Ctrl+Shift+A**, type part of a title or tab group, and select the page you want. The other sleeping tabs stay asleep.
 
 The **0.1.0-beta.1** desktop build uses the Chromium-based Qt WebEngine. [Vela Engine](engine/README.md), our experimental fork of Servo, runs separately. The goal is to keep browsing responsive on older laptops. We haven't published comparative performance results yet.
+
+## Omarchy-A touch layout
+
+Run `VELA_OMARCHY_A=1 QT_QPA_PLATFORM=wayland ./target/release/vela` from `desktop/` after building for the target system. Omit `VELA_OMARCHY_A` to keep the desktop layout. No compositor configuration changes are required.
+
+Navigation moves to the bottom. Below 480 logical pixels the address field gets its own row, and Forward and the extensions shortcut leave the toolbar. Main navigation buttons have 44 × 44 logical pixel targets.
+
+Tested in isolated x86_64 Wayland windows, not on ARM64 hardware. This is a Linux UI preview, not an Android build. Native Qt WebEngine availability, labwc, real touch input and the on-screen keyboard still need device verification.
+
+![Omarchy-A layout preview in a 320 × 568 Wayland window](docs/touch.png)
 
 ## Build the beta
 

@@ -8,6 +8,7 @@
 #include <QWebEngineNewWindowRequest>
 #include <QWebEngineProfile>
 #include <QWebEngineView>
+#include <functional>
 #include <QtWidgets>
 extern "C" void event(int, int, const char *);
 extern "C" void load_fonts();
@@ -24,6 +25,8 @@ static QTabWidget *tabs;
 static QLineEdit *bar;
 static QWebEngineProfile *profile;
 static bool testMode;
+static bool touchMode;
+static std::function<void()> refreshHistoryTools;
 static QWebEngineView *view() {
   return qobject_cast<QWebEngineView *>(tabs->currentWidget());
 }
@@ -250,6 +253,11 @@ extern "C" void action(int c, int i, const char *text) {
   if (c == 1 || replace >= 0) {
     auto v = new QWebEngineView(profile, tabs);
     siteZoom::watch(v);
+    for (auto action : {QWebEnginePage::Back, QWebEnginePage::Forward})
+      QObject::connect(v->pageAction(action), &QAction::changed, v, [v] {
+        if (v == view() && refreshHistoryTools)
+          refreshHistoryTools();
+      });
     v->setProperty("id", i);
     daily::watch(v);
     player::watch(v);
@@ -419,8 +427,36 @@ extern "C" void action(int c, int i, const char *text) {
     return;
   }
 }
+class TouchBar final : public QObject {
+public:
+  QList<QPointer<QPushButton>> secondary;
+  QVBoxLayout *column = nullptr;
+  QHBoxLayout *tools = nullptr;
+  using QObject::QObject;
+  void reflow() {
+    const bool narrow = win->width() < 480;
+    if (narrow && tools->indexOf(bar) >= 0) {
+      column->insertWidget(column->indexOf(navBar), bar);
+      tools->setStretch(3, 1);
+      tools->setStretch(4, 1);
+    } else if (!narrow && column->indexOf(bar) >= 0) {
+      tools->setStretch(3, 0);
+      tools->setStretch(4, 0);
+      tools->insertWidget(4, bar, 1);
+    }
+    for (auto &button : secondary)
+      if (button)
+        button->setVisible(!narrow);
+  }
+  bool eventFilter(QObject *, QEvent *e) override {
+    if (e->type() == QEvent::Resize)
+      QTimer::singleShot(0, this, [this] { reflow(); });
+    return false;
+  }
+};
 extern "C" int ui(bool priv, bool smoke) {
   testMode = smoke;
+  touchMode = qEnvironmentVariableIntValue("VELA_OMARCHY_A") == 1;
   int argc = 1;
   char name[] = "vela";
   char *argv[] = {name, nullptr};
@@ -461,7 +497,8 @@ extern "C" int ui(bool priv, bool smoke) {
   primary->setSpacing(0);
   navBar = new QWidget;
   navBar->setObjectName("navBar");
-  primary->addWidget(navBar);
+  if (!touchMode)
+    primary->addWidget(navBar);
   if (!priv) {
     marksBar = new BookmarksBar;
     primary->addWidget(marksBar);
@@ -472,6 +509,8 @@ extern "C" int ui(bool priv, bool smoke) {
 
   tabs = new Deck;
   primary->addWidget(tabs, 1);
+  if (touchMode)
+    primary->addWidget(navBar);
   tabs->setTabsClosable(false);
   tabs->setMovable(true);
   tabs->setDocumentMode(true);
@@ -526,9 +565,24 @@ extern "C" int ui(bool priv, bool smoke) {
  QMenu{background:#1b2027;padding:6px;border:1px solid #41464e}QMenu::item{padding:7px 22px 7px 12px;border-radius:5px}QMenu::item:selected{background:#323a45}
  QWidget#mainPane,QWidget#navBar,QWidget#splitNav,QWidget#sidebar,QSplitter{background:#101822}QSplitter::handle{background:#263441}QSplitter::handle:hover{background:#ffad7c} QWidget#shell{background:#101822}QTabWidget,QTabBar{background:transparent}QScrollArea{border:0}
  )css");
+  if (touchMode)
+    w.setStyleSheet(w.styleSheet() + R"css(
+ QWidget#navBar QPushButton{min-width:44px;min-height:44px}
+ QTabBar::tab{min-height:44px}
+ QMenu::item{padding:12px 20px}
+ )css");
   tabs->tabBar()->setDrawBase(false);
+  TouchBar *touchBar = nullptr;
+  if (touchMode) {
+    touchBar = new TouchBar(&w);
+    touchBar->column = primary;
+    touchBar->tools = row;
+    w.installEventFilter(touchBar);
+  }
   auto btn = [&](QString t, QString hint, auto fn) {
     auto b = new Tool(t);
+    if (touchMode)
+      b->setFixedSize(44, 44);
     if (t == "next" || t == "go" || t == "reload")
       b->setProperty("option", hint);
     b->setToolTip(hint);
@@ -545,11 +599,15 @@ extern "C" int ui(bool priv, bool smoke) {
     if (view())
       view()->forward();
   });
+  if (touchBar)
+    touchBar->secondary << forwardTool;
   auto reloadTool = btn("reload", "Reload", [] {
     if (view())
       view()->reload();
   });
   selector = new Tool("search", bar);
+  if (touchMode)
+    selector->setFixedSize(44, 44);
   selector->setAccessibleName("Search engine");
   selector->setToolTip("Search engine    Ctrl+Shift+E");
   QObject::connect(selector, &QPushButton::clicked, &w, selectEngine);
@@ -559,6 +617,8 @@ extern "C" int ui(bool priv, bool smoke) {
   auto engineKey = new QShortcut(QKeySequence("Ctrl+Shift+E"), &w);
   QObject::connect(engineKey, &QShortcut::activated, &w, selectEngine);
   auto go = new Tool("go", bar);
+  if (touchMode)
+    go->setFixedSize(44, 44);
   go->setProperty("option", "Go to address");
   go->setAccessibleName("Go to address");
   go->setToolTip("Go to address    Enter");
@@ -569,14 +629,18 @@ extern "C" int ui(bool priv, bool smoke) {
   inside->addWidget(selector);
   inside->addStretch();
   inside->addWidget(go);
-  bar->setTextMargins(26, 0, 26, 0);
-  bar->setMinimumHeight(36);
+  bar->setTextMargins(touchMode ? 44 : 26, 0, touchMode ? 44 : 26, 0);
+  bar->setMinimumHeight(touchMode ? 48 : 36);
   btn("add", "New tab", [] { post(1, 0); });
   auto menu = new QMenu(&w);
   auto mb = btn("menu", "Menu", [menu] {
     auto anchor = win->findChild<QPushButton *>("menuButton");
-    menu->popup(anchor->mapToGlobal(QPoint(
-        anchor->width() - menu->sizeHint().width(), anchor->height() + 4)));
+    const QSize size = menu->sizeHint();
+    menu->popup(anchor->mapToGlobal(
+        touchMode ? QPoint(qMax(0, anchor->width() - size.width()),
+                           -size.height() - 4)
+                  : QPoint(anchor->width() - size.width(),
+                           anchor->height() + 4)));
   });
   mb->setObjectName("menuButton");
   Q_UNUSED(mb);
@@ -756,6 +820,10 @@ extern "C" int ui(bool priv, bool smoke) {
     auto extButton = new Tool("extensions");
     extButton->setToolTip("Extensions    Ctrl+Shift+X");
     extButton->setAccessibleName("Extensions");
+    if (touchMode)
+      extButton->setFixedSize(44, 44);
+    if (touchBar)
+      touchBar->secondary << extButton;
     row->insertWidget(row->indexOf(mb), extButton);
     QObject::connect(extButton, &QPushButton::clicked, &w, addons::show);
   }
@@ -805,6 +873,8 @@ extern "C" int ui(bool priv, bool smoke) {
     syncLook(true);
   });
   w.show();
+  if (touchBar)
+    touchBar->reflow();
   showRail(number("vertical", 0));
   auto updateTools = [=] {
     auto v = view();
@@ -813,6 +883,9 @@ extern "C" int ui(bool priv, bool smoke) {
     reloadTool->setEnabled(v != nullptr);
   };
   QObject::connect(tabs, &QTabWidget::currentChanged, &w, updateTools);
+  refreshHistoryTools = updateTools;
+  QObject::connect(&app, &QCoreApplication::aboutToQuit, &w,
+                   [] { refreshHistoryTools = {}; });
   QObject::connect(bar, &QLineEdit::textChanged, &w, updateTools);
   post(0, 0);
   updateTools();
