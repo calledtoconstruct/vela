@@ -66,6 +66,7 @@ fn main() {
     println!("cargo:rerun-if-changed=facets.hpp");
     println!("cargo:rerun-if-changed=preferences.hpp");
     println!("cargo:rerun-if-changed=controls.hpp");
+    println!("cargo:rerun-if-changed=engine_tab.hpp");
     println!("cargo:rerun-if-changed=agent.cpp");
     let qt = pkg_config::Config::new()
         .cargo_metadata(false)

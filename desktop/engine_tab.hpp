@@ -1,0 +1,626 @@
+#pragma once
+#include <QFileInfo>
+#include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPixmap>
+#include <QPointer>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QResizeEvent>
+#include <QTimer>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+
+namespace engineTab {
+
+static constexpr int kInitialViewportWidth = 800;
+static constexpr int kInitialViewportHeight = 500;
+static constexpr int kMinViewportDim = 1;
+static constexpr int kMaxViewportDim = 4096;
+static constexpr qsizetype kMaxLineBytes = 16 * 1024 * 1024;
+static constexpr qsizetype kMaxBase64Bytes = 16 * 1024 * 1024;
+static constexpr qsizetype kMaxStderrChunk = 4096;
+
+static bool isLoopbackHost(const QString &host) {
+  const QString h = host.trimmed().toLower();
+  if (h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "[::1]")
+    return true;
+  if (!h.startsWith("127."))
+    return false;
+  const QStringList parts = h.split('.');
+  if (parts.size() != 4)
+    return false;
+  for (const QString &part : parts) {
+    if (part.isEmpty() || part.size() > 3)
+      return false;
+    bool ok = false;
+    int val = part.toInt(&ok);
+    if (!ok || val < 0 || val > 255)
+      return false;
+    for (QChar ch : part)
+      if (!ch.isDigit())
+        return false;
+  }
+  return true;
+}
+
+static bool isLoopbackUrl(const QString &raw, QUrl *parsed = nullptr) {
+  const QString trimmed = raw.trimmed();
+  if (trimmed.isEmpty() || trimmed.size() > 4096 ||
+      trimmed.contains(QRegularExpression("\\s")))
+    return false;
+  const QUrl u(trimmed, QUrl::StrictMode);
+  if (!u.isValid() || (u.scheme() != "http" && u.scheme() != "https") ||
+      u.host().isEmpty() || !u.userInfo().isEmpty() || u.port() == 0 ||
+      !isLoopbackHost(u.host()))
+    return false;
+  if (parsed)
+    *parsed = u;
+  return true;
+}
+
+static int nextTabId() {
+  static int seq = 0;
+  return --seq;
+}
+
+class EngineCanvas final : public QWidget {
+  QPixmap frame_;
+  QSize logicalViewport_{kInitialViewportWidth, kInitialViewportHeight};
+
+  QSize referenceSize() const {
+    if (!frame_.isNull() && frame_.width() > 0 && frame_.height() > 0)
+      return frame_.size();
+    return logicalViewport_;
+  }
+
+  QRect targetRect() const {
+    const QSize ref = referenceSize();
+    if (ref.width() <= 0 || ref.height() <= 0 || width() <= 0 || height() <= 0)
+      return {};
+    if (ref == size())
+      return QRect(0, 0, width(), height());
+    const QSize fitted = ref.scaled(size(), Qt::KeepAspectRatio);
+    return QRect((width() - fitted.width()) / 2,
+                 (height() - fitted.height()) / 2, fitted.width(),
+                 fitted.height());
+  }
+
+public:
+  std::function<void(int, int)> onClick;
+  std::function<void(int, int)> onResize;
+
+  explicit EngineCanvas(QWidget *parent = nullptr) : QWidget(parent) {
+    setObjectName("velaEngineCanvas");
+    setAccessibleName("Vela Engine viewport");
+    setFocusPolicy(Qt::StrongFocus);
+    setCursor(Qt::PointingHandCursor);
+    setMinimumSize(160, 120);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+  }
+
+  QSize sizeHint() const override {
+    return QSize(kInitialViewportWidth, kInitialViewportHeight);
+  }
+
+  void setFrame(const QPixmap &pixmap) {
+    frame_ = pixmap;
+    update();
+  }
+
+  void clearFrame() {
+    frame_ = QPixmap();
+    update();
+  }
+
+  void setLogicalViewport(int w, int h) {
+    logicalViewport_ = QSize(qBound(kMinViewportDim, w, kMaxViewportDim),
+                             qBound(kMinViewportDim, h, kMaxViewportDim));
+    update();
+  }
+
+protected:
+  void paintEvent(QPaintEvent *) override {
+    QPainter p(this);
+    p.fillRect(rect(), QColor("#0d131a"));
+    const QRect target = targetRect();
+    if (!frame_.isNull() && target.isValid()) {
+      p.setRenderHint(QPainter::SmoothPixmapTransform,
+                      frame_.size() != target.size());
+      p.drawPixmap(target, frame_, frame_.rect());
+      return;
+    }
+    p.setPen(QColor("#8ea0b5"));
+    p.drawText(rect(), Qt::AlignCenter, "Vela Engine · waiting for frame");
+  }
+
+  void mousePressEvent(QMouseEvent *e) override {
+    if (e->button() != Qt::LeftButton) {
+      QWidget::mousePressEvent(e);
+      return;
+    }
+    const QRect target = targetRect();
+    const QSize ref = referenceSize();
+    if (!target.isValid() || target.width() <= 0 || target.height() <= 0 ||
+        ref.width() <= 0 || ref.height() <= 0)
+      return;
+    const QPointF pos = e->position();
+    if (!QRectF(target).contains(pos))
+      return;
+    const double rx = (pos.x() - target.x()) / double(target.width());
+    const double ry = (pos.y() - target.y()) / double(target.height());
+    const int px =
+        qBound(0, int(std::lround(rx * ref.width())), qMax(0, ref.width() - 1));
+    const int py = qBound(0, int(std::lround(ry * ref.height())),
+                          qMax(0, ref.height() - 1));
+    if (onClick)
+      onClick(px, py);
+    e->accept();
+  }
+
+  void resizeEvent(QResizeEvent *e) override {
+    QWidget::resizeEvent(e);
+    if (onResize)
+      onResize(width(), height());
+  }
+};
+
+class EngineTab final : public QWidget {
+  QProcess *proc_ = nullptr;
+  QTimer *resizeTimer_ = nullptr;
+  QLabel *badgeLabel_ = nullptr;
+  QLabel *titleLabel_ = nullptr;
+  QLabel *urlLabel_ = nullptr;
+  QLabel *errorBanner_ = nullptr;
+  QPushButton *backButton_ = nullptr;
+  QPushButton *forwardButton_ = nullptr;
+  QPushButton *reloadButton_ = nullptr;
+  QPushButton *closeButton_ = nullptr;
+  EngineCanvas *canvas_ = nullptr;
+
+  QByteArray stdoutBuf_;
+  QString currentUrl_;
+  QString currentTitle_;
+  QString errorMessage_;
+  QUrl initialUrl_;
+  bool loadSent_ = false;
+  bool processActive_ = false;
+  bool closing_ = false;
+  int lastSentWidth_ = kInitialViewportWidth;
+  int lastSentHeight_ = kInitialViewportHeight;
+
+  void notifyStateChanged() {
+    updateHeader();
+    if (onStateChanged)
+      onStateChanged();
+  }
+
+  void updateHeader() {
+    const QString shownTitle =
+        currentTitle_.isEmpty() ? "Vela Engine" : currentTitle_;
+    titleLabel_->setText(
+        titleLabel_->fontMetrics().elidedText(shownTitle, Qt::ElideRight, 260));
+    titleLabel_->setToolTip(shownTitle);
+
+    urlLabel_->setText(
+        urlLabel_->fontMetrics().elidedText(currentUrl_, Qt::ElideMiddle, 380));
+    urlLabel_->setToolTip(currentUrl_);
+
+    const bool canAct = processActive_ && !closing_;
+    backButton_->setEnabled(canAct);
+    forwardButton_->setEnabled(canAct);
+    reloadButton_->setEnabled(canAct);
+
+    errorBanner_->setText(errorMessage_);
+    errorBanner_->setVisible(!errorMessage_.isEmpty());
+  }
+
+  void showError(const QString &message) {
+    errorMessage_ = message.left(1024);
+    std::fprintf(stderr, "[vela-engine] %s\n",
+                 errorMessage_.toUtf8().constData());
+    std::fflush(stderr);
+    notifyStateChanged();
+  }
+
+  void clearError() {
+    if (!errorMessage_.isEmpty()) {
+      errorMessage_.clear();
+      notifyStateChanged();
+    }
+  }
+
+  bool sendCommand(const QJsonObject &cmd) {
+    if (!proc_ || proc_->state() != QProcess::Running || closing_)
+      return false;
+    QByteArray line = QJsonDocument(cmd).toJson(QJsonDocument::Compact);
+    line.append('\n');
+    const qint64 written = proc_->write(line);
+    if (written != line.size()) {
+      showError("Vela Engine failed to write command to helper stdin");
+      return false;
+    }
+    return true;
+  }
+
+  void sendResizeIfNeeded() {
+    if (!loadSent_ || !processActive_ || closing_ || !canvas_)
+      return;
+    const int w = qBound(kMinViewportDim, canvas_->width(), kMaxViewportDim);
+    const int h = qBound(kMinViewportDim, canvas_->height(), kMaxViewportDim);
+    if (w == lastSentWidth_ && h == lastSentHeight_)
+      return;
+    lastSentWidth_ = w;
+    lastSentHeight_ = h;
+    canvas_->setLogicalViewport(w, h);
+    sendCommand(QJsonObject{{"cmd", "resize"}, {"width", w}, {"height", h}});
+  }
+
+  void handleStdout() {
+    if (!proc_ || closing_)
+      return;
+    proc_->setReadChannel(QProcess::StandardOutput);
+    while (proc_ && proc_->bytesAvailable() > 0 && !closing_) {
+      const qsizetype budget = kMaxLineBytes - stdoutBuf_.size() + 1;
+      const QByteArray chunk = proc_->read(budget);
+      if (chunk.isEmpty())
+        break;
+      stdoutBuf_.append(chunk);
+      qsizetype nl = -1;
+      while ((nl = stdoutBuf_.indexOf('\n')) >= 0) {
+        QByteArray line = stdoutBuf_.left(nl).trimmed();
+        stdoutBuf_.remove(0, nl + 1);
+        if (!line.isEmpty())
+          handleEventLine(line);
+        if (closing_)
+          return;
+      }
+      if (stdoutBuf_.size() > kMaxLineBytes) {
+        stdoutBuf_.clear();
+        processActive_ = false;
+        showError(
+            "Vela Engine stdout exceeded buffer limit; terminating helper");
+        terminateHelperProcess();
+        return;
+      }
+    }
+  }
+
+  void handleStderr() {
+    if (!proc_)
+      return;
+    proc_->setReadChannel(QProcess::StandardError);
+    qsizetype emitted = 0;
+    bool truncated = false;
+    while (proc_->bytesAvailable() > 0) {
+      const QByteArray data = proc_->read(kMaxStderrChunk);
+      if (data.isEmpty())
+        break;
+      if (emitted < kMaxStderrChunk) {
+        const qsizetype take = qMin(data.size(), kMaxStderrChunk - emitted);
+        std::fwrite(data.constData(), 1, size_t(take), stderr);
+        emitted += take;
+        if (take < data.size())
+          truncated = true;
+      } else {
+        truncated = true;
+      }
+    }
+    proc_->setReadChannel(QProcess::StandardOutput);
+    if (truncated)
+      std::fprintf(stderr, "\n[vela-engine stderr truncated]\n");
+    std::fflush(stderr);
+  }
+
+  void handleEventLine(const QByteArray &line) {
+    QJsonParseError err{};
+    const QJsonDocument doc = QJsonDocument::fromJson(line, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+      std::fprintf(stderr, "[vela-engine] malformed NDJSON event: %s\n",
+                   err.errorString().toUtf8().constData());
+      std::fflush(stderr);
+      return;
+    }
+    const QJsonObject obj = doc.object();
+    const QString ev = obj.value("event").toString();
+    if (ev == "state") {
+      const QString nextUrl = obj.value("url").toString().left(4096);
+      const QString nextTitle = obj.value("title").toString().left(512);
+      if (!nextUrl.isEmpty())
+        currentUrl_ = nextUrl;
+      currentTitle_ = nextTitle;
+      if (processActive_)
+        errorMessage_.clear();
+      notifyStateChanged();
+      return;
+    }
+    if (ev == "frame") {
+      const QByteArray b64 = obj.value("png").toString().toLatin1();
+      if (b64.isEmpty() || b64.size() > kMaxBase64Bytes) {
+        showError("Vela Engine received invalid or oversized PNG frame");
+        return;
+      }
+      const QByteArray raw = QByteArray::fromBase64(b64);
+      QImage img;
+      if (raw.isEmpty() || !img.loadFromData(raw, "PNG")) {
+        showError("Vela Engine failed to decode PNG frame");
+        return;
+      }
+      canvas_->setFrame(QPixmap::fromImage(img));
+      if (processActive_)
+        clearError();
+      return;
+    }
+    if (ev == "error") {
+      const QString msg = obj.value("message").toString().left(1024);
+      showError(msg.isEmpty() ? "Vela Engine reported an unknown error"
+                              : "Vela Engine error: " + msg);
+      return;
+    }
+  }
+
+  void terminateHelperProcess() {
+    if (!proc_)
+      return;
+    QObject::disconnect(proc_, nullptr, this, nullptr);
+    if (proc_->state() != QProcess::NotRunning) {
+      if (proc_->state() == QProcess::Running) {
+        const QByteArray closeCmd = "{\"cmd\":\"close\"}\n";
+        proc_->write(closeCmd);
+        proc_->closeWriteChannel();
+      }
+      if (!proc_->waitForFinished(400)) {
+        proc_->terminate();
+        if (!proc_->waitForFinished(400)) {
+          proc_->kill();
+          proc_->waitForFinished(400);
+        }
+      }
+    }
+    processActive_ = false;
+  }
+
+public:
+  std::function<void()> onStateChanged;
+  std::function<void()> onCloseRequested;
+
+  explicit EngineTab(QWidget *parent = nullptr) : QWidget(parent) {
+    setObjectName("velaEngineTab");
+    setAccessibleName("Vela Engine tab");
+    setProperty("engineTab", true);
+    setProperty("ephemeral", true);
+    setProperty("id", nextTabId());
+
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+
+    auto *header = new QWidget(this);
+    header->setObjectName("velaEngineHeader");
+    header->setStyleSheet(
+        "QWidget#velaEngineHeader{background:#15202c;border-bottom:1px solid "
+        "#263441}"
+        "QLabel#velaEngineBadge{background:#34241c;color:#ffad7c;border:1px "
+        "solid #ff985e;border-radius:4px;padding:2px 8px;font:12px 'Martian "
+        "Mono'}"
+        "QLabel#velaEngineTitle{color:#f2eee7;font:13px 'Adwaita Sans';padding:"
+        "0 6px}"
+        "QLabel#velaEngineUrl{color:#9eb0c4;font:12px 'Martian Mono';padding:0 "
+        "6px}"
+        "QPushButton#velaEngineBack,QPushButton#velaEngineForward,QPushButton#"
+        "velaEngineReload,QPushButton#velaEngineClose{background:#1d2b3a;color:"
+        "#e6eef7;border:1px solid #2f4358;border-radius:4px;padding:3px "
+        "9px;min-width:0;min-height:24px;font:12px 'Adwaita Sans'}"
+        "QPushButton#velaEngineBack:hover,QPushButton#velaEngineForward:hover,"
+        "QPushButton#velaEngineReload:hover,QPushButton#velaEngineClose:hover{"
+        "background:#293c50}"
+        "QPushButton#velaEngineBack:disabled,QPushButton#velaEngineForward:"
+        "disabled,QPushButton#velaEngineReload:disabled{color:#617081;"
+        "background:#16202b;border-color:#22303e}");
+
+    auto *hrow = new QHBoxLayout(header);
+    hrow->setContentsMargins(8, 5, 8, 5);
+    hrow->setSpacing(6);
+
+    badgeLabel_ = new QLabel("Vela Engine", header);
+    badgeLabel_->setObjectName("velaEngineBadge");
+    badgeLabel_->setAccessibleName("Vela Engine");
+    badgeLabel_->setTextFormat(Qt::PlainText);
+    hrow->addWidget(badgeLabel_);
+
+    auto makeBtn = [&](const QString &text, const QString &objName,
+                       const QString &accName, auto fn) {
+      auto *b = new QPushButton(text, header);
+      b->setObjectName(objName);
+      b->setAccessibleName(accName);
+      b->setToolTip(accName);
+      b->setAutoDefault(false);
+      b->setCursor(Qt::PointingHandCursor);
+      hrow->addWidget(b);
+      QObject::connect(b, &QPushButton::clicked, this, fn);
+      return b;
+    };
+
+    backButton_ =
+        makeBtn("Back", "velaEngineBack", "Vela Engine Back", [this] { goBack(); });
+    forwardButton_ = makeBtn("Forward", "velaEngineForward",
+                             "Vela Engine Forward", [this] { goForward(); });
+    reloadButton_ = makeBtn("Reload", "velaEngineReload", "Vela Engine Reload",
+                            [this] { reload(); });
+
+    titleLabel_ = new QLabel("Vela Engine", header);
+    titleLabel_->setObjectName("velaEngineTitle");
+    titleLabel_->setAccessibleName("Vela Engine title");
+    titleLabel_->setTextFormat(Qt::PlainText);
+    hrow->addWidget(titleLabel_);
+
+    urlLabel_ = new QLabel(header);
+    urlLabel_->setObjectName("velaEngineUrl");
+    urlLabel_->setAccessibleName("Vela Engine URL");
+    urlLabel_->setTextFormat(Qt::PlainText);
+    hrow->addWidget(urlLabel_, 1);
+
+    closeButton_ = makeBtn("Close", "velaEngineClose", "Vela Engine Close",
+                           [this] {
+                             if (onCloseRequested)
+                               onCloseRequested();
+                           });
+
+    root->addWidget(header);
+
+    errorBanner_ = new QLabel(this);
+    errorBanner_->setObjectName("velaEngineError");
+    errorBanner_->setAccessibleName("Vela Engine error");
+    errorBanner_->setTextFormat(Qt::PlainText);
+    errorBanner_->setWordWrap(true);
+    errorBanner_->setStyleSheet(
+        "QLabel#velaEngineError{background:#3b1d1d;color:#ffd5cf;border-bottom:"
+        "1px solid #7a3535;padding:8px 12px;font:13px 'Adwaita Sans'}");
+    errorBanner_->hide();
+    root->addWidget(errorBanner_);
+
+    canvas_ = new EngineCanvas(this);
+    canvas_->onClick = [this](int x, int y) {
+      if (processActive_ && loadSent_ && !closing_)
+        sendCommand(QJsonObject{{"cmd", "click"}, {"x", x}, {"y", y}});
+    };
+    canvas_->onResize = [this](int, int) {
+      if (loadSent_ && processActive_ && !closing_ && resizeTimer_)
+        resizeTimer_->start(80);
+    };
+    root->addWidget(canvas_, 1);
+
+    resizeTimer_ = new QTimer(this);
+    resizeTimer_->setSingleShot(true);
+    QObject::connect(resizeTimer_, &QTimer::timeout, this,
+                     [this] { sendResizeIfNeeded(); });
+
+    updateHeader();
+  }
+
+  ~EngineTab() override { closeEngine(); }
+
+  void startWithBinary(const QString &binRaw, const QUrl &url) {
+    initialUrl_ = url;
+    currentUrl_ = url.toString(QUrl::FullyEncoded);
+    updateHeader();
+
+    const QString bin = binRaw.trimmed();
+    const QFileInfo fi(bin);
+    if (bin.isEmpty() || !fi.isAbsolute() || !fi.exists() || !fi.isFile() ||
+        !fi.isExecutable()) {
+      showError(
+          bin.isEmpty()
+              ? "Vela Engine binary missing: set VELA_ENGINE_BIN to an "
+                "absolute executable path"
+              : "Vela Engine binary missing or not executable: " + bin);
+      return;
+    }
+
+    proc_ = new QProcess(this);
+    proc_->setProcessChannelMode(QProcess::SeparateChannels);
+    proc_->setProgram(bin);
+    proc_->setArguments({});
+
+    QObject::connect(proc_, &QProcess::started, this, [this] {
+      if (closing_)
+        return;
+      processActive_ = true;
+      loadSent_ = sendCommand(
+          QJsonObject{{"cmd", "load"},
+                      {"url", initialUrl_.toString(QUrl::FullyEncoded)}});
+      notifyStateChanged();
+      if (loadSent_ && resizeTimer_)
+        resizeTimer_->start(80);
+    });
+    QObject::connect(proc_, &QProcess::readyReadStandardOutput, this,
+                     [this] { handleStdout(); });
+    QObject::connect(proc_, &QProcess::readyReadStandardError, this,
+                     [this] { handleStderr(); });
+    QObject::connect(proc_, &QProcess::errorOccurred, this,
+                     [this](QProcess::ProcessError) {
+                       if (closing_)
+                         return;
+                       processActive_ = false;
+                       showError("Vela Engine process error: " +
+                                 proc_->errorString());
+                     });
+    QObject::connect(
+        proc_, &QProcess::finished, this,
+        [this](int exitCode, QProcess::ExitStatus exitStatus) {
+          if (closing_)
+            return;
+          processActive_ = false;
+          showError(
+              QString("Vela Engine process %1 (code %2)")
+                  .arg(exitStatus == QProcess::CrashExit ? "crashed" : "exited")
+                  .arg(exitCode));
+        });
+
+    proc_->start();
+  }
+
+  void navigate(const QString &input) {
+    QUrl target;
+    if (!isLoopbackUrl(input, &target)) {
+      showError("Vela Engine rejected non-loopback or invalid URL: " +
+                input.trimmed().left(256));
+      return;
+    }
+    if (!processActive_ || closing_) {
+      showError("Vela Engine is not running; cannot navigate");
+      return;
+    }
+    clearError();
+    currentUrl_ = target.toString(QUrl::FullyEncoded);
+    loadSent_ =
+        sendCommand(QJsonObject{{"cmd", "load"}, {"url", currentUrl_}});
+    notifyStateChanged();
+  }
+
+  void goBack() {
+    if (processActive_ && loadSent_ && !closing_)
+      sendCommand(QJsonObject{{"cmd", "back"}});
+  }
+
+  void goForward() {
+    if (processActive_ && loadSent_ && !closing_)
+      sendCommand(QJsonObject{{"cmd", "forward"}});
+  }
+
+  void reload() {
+    if (processActive_ && loadSent_ && !closing_)
+      sendCommand(QJsonObject{{"cmd", "reload"}});
+  }
+
+  void closeEngine() {
+    if (closing_)
+      return;
+    closing_ = true;
+    if (resizeTimer_)
+      resizeTimer_->stop();
+    stdoutBuf_.clear();
+    terminateHelperProcess();
+  }
+
+  bool isRunning() const { return processActive_ && !closing_; }
+  QString currentUrl() const { return currentUrl_; }
+  QString currentTitle() const { return currentTitle_; }
+  QString tabDisplayTitle() const {
+    if (currentTitle_.isEmpty())
+      return "Vela Engine";
+    return ("Vela Engine · " + currentTitle_).left(28);
+  }
+};
+
+static EngineTab *asEngineTab(QWidget *w) {
+  return dynamic_cast<EngineTab *>(w);
+}
+
+static bool isEngineTab(QWidget *w) { return asEngineTab(w) != nullptr; }
+
+} // namespace engineTab

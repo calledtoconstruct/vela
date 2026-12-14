@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added an opt-in [Vela Engine tab](engine/README.md#live-tab) for trusted local test pages on Linux. It supports clicks, back, forward and reload. Regular tabs still use Qt WebEngine.
+
 - Updated the new tab page with a full-color lighthouse, a sunset skyline and blue reflections on the water.
 
 - Added `vela --help` and `vela -h`. Both work without a display or a user profile.

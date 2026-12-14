@@ -1,10 +1,32 @@
 # Vela Engine
 
-Vela Engine is an experimental browser engine based on [Servo at `de9da00dea`](https://github.com/servo/servo/tree/de9da00dea77dee45444a07f1091dc27a291379a). It runs in a standalone shell. The [Linux beta](../README.md) still uses Qt WebEngine for every tab.
+Vela Engine is an experimental browser engine based on [Servo at `de9da00dea`](https://github.com/servo/servo/tree/de9da00dea77dee45444a07f1091dc27a291379a). It runs in a standalone shell or in an experimental tab on the development branch. The released [Linux beta](../README.md) uses Qt WebEngine.
+
+## Live tab
+
+After following the Linux build instructions below, run `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo build --locked -p servoshell --bin vela-tab -j3` in the patched Servo checkout. Build Vela Desktop from the same Vela revision. From `desktop/`, point the helper at a trusted local test page you already serve:
+
+```sh
+VELA_ENGINE_BIN="$PWD/../../vela-engine-lab/target/debug/vela-tab" \
+VELA_ENGINE_TAB=http://127.0.0.1:8080/ target/release/vela
+```
+
+The extra tab displays a Vela Engine label, title and URL. It sends clicks and navigation commands to a persistent Servo WebView over private pipes and displays software-rendered frames. Close it with Ctrl+W. The tab is not restored. A missing helper shows an error rather than loading the page in Qt. Use only a trusted binary and synthetic content. This prototype is not a sandbox for untrusted sites. Keyboard input into web content and general web browsing are outside this milestone.
 
 [Engine roadmap](ROADMAP.md) · [Desktop roadmap](../ROADMAP.md) · [MPL 2.0](LICENSE)
 
 ## What changes in the engine
+
+To test the live tab on Linux, set `WLR_POINTER_XML` to the path of `wlr-virtual-pointer-unstable-v1.xml` from wlr-protocols and `VELA_ENGINE_BIN` to the absolute path of the built `vela-tab`. With the [GUI test dependencies](../docs/TESTING.md), Wayland development files and `wayland-scanner` installed, run from `desktop/`:
+
+```sh
+set -e
+out=$(mktemp -d)
+wayland-scanner client-header "$WLR_POINTER_XML" "$out/pointer.h"
+wayland-scanner private-code "$WLR_POINTER_XML" "$out/protocol.c"
+cc -I"$out" tests/bar_pointer.c "$out/protocol.c" -lwayland-client -o "$out/seat"
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/release_engine.py "$PWD/target/release/vela" "$VELA_ENGINE_BIN" "$out/seat"
+```
 
 - **Network filtering:** The build compiles EasyList and EasyPrivacy into a network index. The HTTP loader checks subresources before service workers and CORS preflights, including redirect targets. Top-level documents skip this filter.
 - **Beacon control:** A separate policy blocks cross-site `sendBeacon` requests by default. EasyPrivacy also includes `*$ping,third-party`, so turning off only the beacon policy may still block the request.

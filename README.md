@@ -9,7 +9,7 @@
 
 Vela lets you search a restored session without loading every page. Press **Ctrl+Shift+A**, type part of a title or tab group, and select the page you want. The other sleeping tabs stay asleep.
 
-The **0.1.0-beta.1** desktop build uses the Chromium-based Qt WebEngine. [Vela Engine](engine/README.md), our experimental fork of Servo, runs separately. The goal is to keep browsing responsive on older laptops. We haven't published comparative performance results yet.
+The **0.1.0-beta.1** desktop build uses the Chromium-based Qt WebEngine. [Vela Engine](engine/README.md), our experimental fork of Servo, also powers an [opt-in development tab](engine/README.md#live-tab) for local test pages. The goal is to keep browsing responsive on older laptops. We haven't published comparative performance results yet.
 
 ## Build the beta
 
