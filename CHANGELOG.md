@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Updated the new tab page with a full-color lighthouse, a sunset skyline and blue reflections on the water.
+
 - Added `vela --help` and `vela -h`. Both work without a display or a user profile.
 - Added separate [browser](ROADMAP.md) and [engine](engine/ROADMAP.md) roadmaps and English contributor documentation.
 
