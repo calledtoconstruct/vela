@@ -1,6 +1,6 @@
-# Weryfikacja bety
+# Testing Vela Desktop
 
-Uruchamiaj w `desktop/` na Linuksie. Testy GUI wymagają osobnego kompozytora Sway, D-Bus, `grim`, `wtype`, `at-spi2-core` i systemowego Pythona z `python-gobject` oraz `python-pillow`. Skrypt zakłada układ ścieżek Arch Linux. Nie uruchamiaj prób z prywatnym profilem ani przez `sudo`.
+Run these commands from `desktop/` on Linux. GUI tests use a separate Sway compositor, D-Bus, `grim`, `wtype`, `at-spi2-core` and system Python with `python-gobject` and `python-pillow`. Install `desktop-file-utils` for launcher validation. Paths assume Arch Linux. Never run these tests as root or against a personal profile.
 
 ```sh
 set -e
@@ -17,6 +17,14 @@ done
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/release_bar.py "$PWD/target/release/vela" "$PWD/../port/empty-" empty
 ```
 
-Sprawdź `HEADLESS-1`, kod wyjścia i właściwe asercje, nie tylko pojawienie się okna. Próby nowej karty wysyłają dane do serwera na pętli zwrotnej. Test sieci weryfikuje GPC, przerwę w filtrowaniu i początek negocjacji TLS po restarcie. Eksport Markdown sprawdza m.in. anulowanie i pominięcie pól prywatnych. Dodatki są sprawdzane na kontrolnej próbce, nie na całym sklepie.
+## What to check
 
-Porównaj zrzuty 420, 760, 799, 800 i 1280 px oraz niskie okno. Sprawdź widoczność pola i latarni, przejście między układami i obrys aktywnej karty. Nie publikuj profili ani zrzutów z prawdziwymi zakładkami.
+- **Isolation:** Confirm `HEADLESS-1`, a successful exit code and the expected assertions. Opening a window alone does not count as a pass.
+- **New tab:** The test uses a loopback server. Clearing the input and pressing Escape must not send requests. Submitting the test address must load `/read`.
+- **Network:** Check Global Privacy Control, pausing filters and the start of a TLS handshake after restart. The handshake alone does not prove DNS resolution.
+- **Markdown:** Check cancellation, Unicode preservation, dynamic text and exclusion of private fields.
+- **Extensions:** The sample extension tests selected APIs, not the entire Chrome Web Store.
+
+Compare the 420, 760, 799, 800 and 1280 px screenshots and the short window. Check the search field, lighthouse, layout transition and active tab outline. Never publish personal bookmarks or profile data.
+
+The desktop workflow builds the app and runs Rust tests. Run GUI checks separately. For the standalone renderer, follow the [Vela Engine test guide](../engine/README.md#verify-the-engine).

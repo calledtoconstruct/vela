@@ -366,12 +366,12 @@ pub extern "C" fn load_fonts() {
 fn providers() {
     for (i, (name, base)) in ENGINES.iter().enumerate() {
         assert_eq!(engine_index(name), i);
-        let s = target("żółć & +", i).unwrap();
+        let s = target("café & +", i).unwrap();
         assert!(s.starts_with(base));
         let u = Url::parse(&s).unwrap();
         let pairs = u.query_pairs().collect::<Vec<_>>();
         assert_eq!(pairs.len(), 1);
-        assert_eq!(pairs[0].1, "żółć & +");
+        assert_eq!(pairs[0].1, "café & +");
         assert_eq!(pairs[0].0, if *name == "Startpage" { "query" } else { "q" });
         assert_eq!(
             target("https://example.org/a", i).unwrap(),

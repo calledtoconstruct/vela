@@ -1,54 +1,61 @@
-<p align="center"><img src="desktop/art/vela.png" width="84" alt=""></p>
+<p align="center"><img src="desktop/art/vela.png" width="84" alt="Vela icon"></p>
 <h1 align="center">Vela</h1>
-<p align="center">Przeglądarka dla Linuksa · 0.1.0-beta.1 · Rust + Qt WebEngine</p>
+<p align="center">A native Linux browser built with Rust and Qt WebEngine</p>
+<p align="center"><a href="https://github.com/forgoneops/vela/actions/workflows/desktop.yml"><img src="https://github.com/forgoneops/vela/actions/workflows/desktop.yml/badge.svg?branch=main" alt="Desktop build status"></a></p>
 
-![Nowa karta Veli z panoramą Miami i latarnią](docs/desktop.png)
+[Build the beta](#build-the-beta) · [Roadmap](ROADMAP.md) · [Vela Engine](engine/README.md) · [Testing](docs/TESTING.md) · [Contributing](CONTRIBUTING.md)
 
-Vela otwiera zapisaną sesję bez ładowania wszystkich kart naraz. Wpisz fragment nazwy lub grupy w wyszukiwarce kart. Dopiero gdy wybierzesz uśpioną stronę, przeglądarka ją pobierze.
+![Vela's new tab page overlooking the Miami skyline](docs/desktop.png)
 
-[Uruchomienie](#uruchomienie) · [Testy](docs/TESTING.md) · [Współpraca](CONTRIBUTING.md) · [Ograniczenia bety](CHANGELOG.md) · [Vela Engine](engine/README.md)
+Vela lets you search a restored session without loading every page. Press **Ctrl+Shift+A**, type part of a title or tab group, and select the page you want. The other sleeping tabs stay asleep.
 
-## Uruchomienie
+The **0.1.0-beta.1** desktop build uses the Chromium-based Qt WebEngine. [Vela Engine](engine/README.md), our experimental fork of Servo, runs separately. The goal is to keep browsing responsive on older laptops. We haven't published comparative performance results yet.
 
-Beta ze źródeł. Sprawdzona na Linuksie x86_64 z Waylandem i Qt WebEngine 6.140.0. Potrzebujesz aktualnego Rust z Cargo, kompilatora C++20, pkg-config, libsecret, Qt 6 WebEngine Widgets i obsługi WebP. Na Arch Linux odpowiadają im pakiety `rust`, `base-devel`, `libsecret`, `qt6-webengine` i `qt6-imageformats`. Używaj aktualnych pakietów systemowych.
+## Build the beta
+
+Tested on Linux x86_64 with Wayland and Qt WebEngine 6.140.0. Use a current Rust toolchain with Cargo, a C++20 compiler, pkg-config, libsecret, Qt 6 WebEngine Widgets and WebP support. On Arch Linux the relevant packages are `git`, `rust`, `base-devel`, `libsecret`, `qt6-webengine` and `qt6-imageformats`.
 
 ```sh
 git clone https://github.com/forgoneops/vela.git
 cd vela/desktop
 cargo build --locked --release
-target/release/vela --help
 target/release/vela --version
 target/release/vela --private
 ```
 
-Bez `--private` Vela korzysta z lokalnej biblioteki i profilu Qt WebEngine. Pierwsze próby wykonaj na osobnym koncie testowym. Przed importem zrób kopię danych. Import nie synchronizuje urządzeń.
+Run `target/release/vela --help` for startup options. For a first look, use a separate test account. Without `--private`, Vela uses its local library and Qt WebEngine profile. Back up your data before importing anything. Importing a profile does not sync devices.
 
-## Na co warto spojrzeć
+## Try it
 
-<img src="docs/narrow.png" align="right" width="213" alt="Wąskie okno desktopowe">
+<img src="docs/narrow.png" align="right" width="213" alt="Vela in a narrow Linux desktop window">
 
-| Skrót | Działanie |
+| Shortcut | Action |
 | --- | --- |
-| Ctrl+L | Zaznacz adres |
-| Ctrl+Shift+E | Wybierz wyszukiwarkę |
-| Ctrl+Shift+A | Znajdź otwartą kartę |
-| Ctrl+Shift+Y | Przypnij lub odepnij kartę |
-| Ctrl+D | Dodaj lub usuń zakładkę |
-| Ctrl+Shift+O | Otwórz bibliotekę |
-| Ctrl+F | Znajdź tekst na stronie |
-| Ctrl+Alt+D | Otwórz ustawienia prywatności sieci |
+| Ctrl+L | Select the address |
+| Ctrl+Shift+E | Choose a search engine |
+| Ctrl+Shift+A | Search open tabs |
+| Ctrl+Shift+Y | Pin or unpin a tab |
+| Ctrl+D | Add or remove a bookmark |
+| Ctrl+Shift+O | Open the library |
+| Ctrl+F | Find text on the page |
+| Ctrl+Alt+D | Open network privacy settings |
 
-Na nowej karcie `Esc` czyści zapytanie. Strzałka i `Enter` otwierają adres lub uruchamiają wyszukiwanie. W ustawieniach możesz przyciemnić jasne strony. Bieżący dokument da się zapisać lokalnie jako Markdown.
+On a new tab, press `Esc` to clear the field or `Enter` to open an address or run a search. You can also darken light websites in Settings and save the current page locally as Markdown.
 
 <br clear="right">
 
-## Dwa tory rozwoju
+## Inside the repository
 
-- **[Desktop](desktop/)**: Rust zarządza m.in. sesją, historią i regułami filtrowania. Natywny interfejs korzysta z Qt Widgets przez C++. Strony renderuje systemowy Qt WebEngine oparty na Chromium.
-- **[Vela Engine](engine/)**: eksperymentalny fork Servo zapisany jako zestaw zmian do konkretnej rewizji. Ma osobne testy HTTP i renderowania. Nie obsługuje kart tej bety.
+| Directory | What it contains |
+| --- | --- |
+| [desktop/](desktop/) | Rust session, history and filtering logic, with a native C++ interface built using Qt Widgets |
+| [engine/](engine/) | The Servo patch, additional source files and separate network and rendering tests for Vela Engine |
+| [docs/](docs/TESTING.md) | Desktop test instructions and screenshots from isolated profiles |
 
-Nie ma jeszcze wydania na telefon, synchronizacji ani pełnej zgodności z Chrome Web Store. Wąski widok na ilustracji to okno desktopowe.
+The narrow screenshot shows a desktop window. There is no mobile release or cross-device sync yet. Extension support is partial. See the [changelog](CHANGELOG.md) for known limitations.
 
-## Dane i licencje
+## Privacy and licensing
 
-Zapytania trafiają do wybranej wyszukiwarki. Prywatne okno nie ukrywa adresu IP. Listy filtrów są dołączone do źródeł, bez automatycznych aktualizacji. Zobacz [zasady zgłoszeń](SECURITY.md), [fonty i komponenty](desktop/THIRD_PARTY.md), [EasyList i EasyPrivacy](desktop/filters/NOTICE.md) oraz [licencję zmian Servo](engine/LICENSE). Pozostały autorski kod i grafika nie mają obecnie odrębnej licencji na redystrybucję.
+Searches go to your selected provider. Private windows do not hide your IP address. Filter lists ship with the source and do not update automatically.
+
+Read the [security policy](SECURITY.md), [third-party notices](desktop/THIRD_PARTY.md), [filter list terms](desktop/filters/NOTICE.md) and [Servo license](engine/LICENSE). No separate redistribution license has been granted for the remaining original Vela code or artwork.

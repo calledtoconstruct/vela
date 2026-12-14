@@ -1,11 +1,11 @@
-## Zmiana dla użytkownika
+## Changes
 
-<!-- Co nie działało? Jak powtórzyć i sprawdzić zmianę? -->
+<!-- What changes for users? Include reproduction steps or a link to the issue. -->
 
-## Weryfikacja
+## Verification
 
-<!-- Wersja systemu, polecenia, wyniki i ograniczenia. Dla UI: zrzuty na danych testowych. -->
+<!-- Include the platform, commands, results and any gaps. Use only synthetic data in screenshots. -->
 
-## Ryzyko i wycofanie
+## Risks and rollback
 
-<!-- Czy zmienia się zapis danych, ruch sieciowy albo kompatybilność? -->
+<!-- Note any effects on stored data, network requests or compatibility. Explain how to revert. -->

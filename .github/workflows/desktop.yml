@@ -12,12 +12,12 @@ jobs:
     container: archlinux:base-devel
     timeout-minutes: 45
     steps:
-      - name: Zależności
+      - name: Install dependencies
         run: pacman -Syu --noconfirm --needed git rust qt6-webengine qt6-imageformats libsecret desktop-file-utils
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Sprawdź źródła i binarkę
+      - name: Check formatting, run tests and build the release binary
         working-directory: desktop
         run: |
           set -eu

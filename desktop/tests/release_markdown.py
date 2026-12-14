@@ -35,7 +35,7 @@ import threading
 class Article(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200);self.send_header('Content-type','text/html; charset=utf-8');self.end_headers()
-        self.wfile.write("""<title>Markdown fixture</title><article><h1>Żółta łódź</h1>
+        self.wfile.write("""<title>Markdown fixture</title><article><h1>Harbor café</h1>
         <p>Read <strong>this</strong> and <a href='/guide'>Guide</a>.</p>
         <h2>Notes</h2><ul><li>one</li><li>two</li></ul><ol start=4><li>four</li></ol>
         <blockquote>Quote</blockquote><pre><code class='language-rust'>fn main() {
@@ -57,7 +57,7 @@ try:
         if path.exists():break
         time.sleep(.1)
     text=path.read_text();print(text)
-    for part in ['# Żółta łódź','**this**',f'[Guide](<{base}/guide>)','## Notes','- one','- two','4. four','> Quote','````rust','  // ```','Dynamic text']:
+    for part in ['# Harbor café','**this**',f'[Guide](<{base}/guide>)','## Notes','- one','- two','4. four','> Quote','````rust','  // ```','Dynamic text']:
         assert part in text,part
     assert 'SECRET' not in text and 'javascript:' not in text
     print('PASS Markdown, cancellation, extension, privacy and dynamic DOM')
