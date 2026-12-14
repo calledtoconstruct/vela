@@ -51,22 +51,29 @@ class Page(BaseHTTPRequestHandler):
         self.wfile.write(b'<title>Harbor sample</title><p>Vela</p>')
 
 
-with ThreadingHTTPServer(('127.0.0.1', 0), Page) as server:
+# Keep workstation probes of localhost out of this isolated HTTP fixture.
+with ThreadingHTTPServer(('127.0.0.2', 0), Page) as server:
+    base = f'http://127.0.0.2:{server.server_port}'
     threading.Thread(target=server.serve_forever, daemon=True).start()
     proc = subprocess.Popen([sys.argv[1]], env=dict(os.environ, QT_LINUX_ACCESSIBILITY_ALWAYS_ON='1'))
     try:
         go = 'Submit search or address'
         find(go, False)
         field = find('Search the web')
-        assert field.set_text_contents('unused')
+        assert field.set_text_contents(base + '/cancel-button')
         assert find('Clear query').do_action(0)
         find(go, False)
         assert A.Text.get_text(field, 0, -1) == ''
-        assert field.set_text_contents('unused')
+        assert field.grab_focus()
+        query = base + '/cancel-escape'
+        subprocess.run(['wtype', '-s', '200', query, '-s', '150'], check=True)
+        find(go, True)
+        assert A.Text.get_text(field, 0, -1) == query
         subprocess.run(['wtype', '-s', '150', '-k', 'Escape'], check=True)
         find(go, False)
-        assert A.Text.get_text(field, 0, -1) == '' and not hits
-        assert field.set_text_contents(f'http://127.0.0.1:{server.server_port}/read')
+        assert A.Text.get_text(field, 0, -1) == ''
+        assert not hits, hits
+        assert field.set_text_contents(base + '/read')
         if len(sys.argv) > 2:
             time.sleep(.4)
             subprocess.run(['grim', sys.argv[2]], check=True)

@@ -1,5 +1,9 @@
 name: Vela desktop
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -22,3 +26,4 @@ jobs:
           cargo test --locked
           cargo build --locked --release
           target/release/vela --version
+          env -u HOME -u DISPLAY -u WAYLAND_DISPLAY target/release/vela --help | grep -F -- '--private'
