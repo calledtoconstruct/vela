@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128">
+<defs>
+<linearGradient id="sea" x2="0.25" y2="1"><stop stop-color="#354e61"/><stop offset=".53" stop-color="#192d40"/><stop offset="1" stop-color="#08121e"/></linearGradient>
+<linearGradient id="sun" x1=".2" y1="0" x2=".8" y2="1"><stop stop-color="#ffe0a2"/><stop offset=".55" stop-color="#ff985a"/><stop offset="1" stop-color="#eb5b36"/></linearGradient>
+<linearGradient id="foam" x2="0" y2="1"><stop stop-color="#fff5da"/><stop offset="1" stop-color="#a7d1e4"/></linearGradient>
+</defs>
+<path d="M5 5H99L123 29V123H29L5 99Z" fill="url(#sea)" stroke="#587284" stroke-width="2"/>
+<path d="M18 82L78 15 61 74Z" fill="url(#sun)"/>
+<path d="M18 82L61 74 53 64Z" fill="#ffb465"/>
+<path d="M70 74L81 35 108 80Z" fill="url(#foam)"/>
+<path d="M19 90L65 83 109 90 94 104 65 96 34 104Z" fill="url(#foam)"/>
+</svg>

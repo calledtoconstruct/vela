@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Vela
+Comment=Web browser
+Exec=vela %u
+Icon=vela
+MimeType=x-scheme-handler/http;x-scheme-handler/https;
+Categories=Network;WebBrowser;
+Terminal=false
+StartupWMClass=vela

@@ -1,0 +1,4 @@
+*.patch -whitespace
+/engine/LICENSE -text -whitespace
+/desktop/filters/*.txt -text -whitespace
+/desktop/fonts/**/OFL.txt -text -whitespace

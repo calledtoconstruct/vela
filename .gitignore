@@ -1,0 +1,9 @@
+/port/
+/native/
+/dist/
+**/target/
+**/__pycache__/
+*.pyc
+.env*
+/desktop/art/coast.py
+/desktop/vela.svg

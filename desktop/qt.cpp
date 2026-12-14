@@ -1,0 +1,828 @@
+#ifdef VELA_UI_TESTS
+#include <QtTest/QTest>
+#endif
+#include <QWebEngineDownloadRequest>
+#include <QWebEngineExtensionInfo>
+#include <QWebEngineExtensionManager>
+#include <QWebEngineHistory>
+#include <QWebEngineNewWindowRequest>
+#include <QWebEngineProfile>
+#include <QWebEngineView>
+#include <QtWidgets>
+extern "C" void event(int, int, const char *);
+extern "C" void load_fonts();
+extern "C" void register_font(const unsigned char *data, size_t n) {
+  int id = QFontDatabase::addApplicationFontFromData(
+      QByteArray(reinterpret_cast<const char *>(data), n));
+  if (id < 0)
+    qWarning() << "Font load failed";
+  else if (qEnvironmentVariableIsSet("VELA_FONT_QA"))
+    qInfo() << QFontDatabase::applicationFontFamilies(id);
+}
+static QMainWindow *win;
+static QTabWidget *tabs;
+static QLineEdit *bar;
+static QWebEngineProfile *profile;
+static bool testMode;
+static QWebEngineView *view() {
+  return qobject_cast<QWebEngineView *>(tabs->currentWidget());
+}
+static int id() {
+  return tabs->currentWidget() ? tabs->currentWidget()->property("id").toInt()
+                               : 0;
+}
+static void post(int c, int i, QString s = {}) {
+  QTimer::singleShot(0, win, [=] { event(c, i, s.toUtf8()); });
+}
+static void address() {
+  if (view())
+    bar->setText(view()->url().toString() == "about:blank"
+                     ? QString()
+                     : view()->url().toDisplayString());
+  else
+    bar->clear();
+}
+#include "facets.hpp"
+
+#include "controls.hpp"
+#include "preferences.hpp"
+
+#include "home.hpp"
+static QString tabUrl(int j) {
+  auto v = qobject_cast<QWebEngineView *>(tabs->widget(j));
+  return v                 ? v->url().toString()
+         : tabs->widget(j) ? tabs->widget(j)->property("pendingUrl").toString()
+                           : QString();
+}
+#include "bookmarks.hpp"
+static void setPinned(QWidget *, bool);
+static void orderPins();
+namespace player {
+static bool leave(bool notify = true);
+}
+#include "daily.hpp"
+#include "extensions.hpp"
+#include "findbar.hpp"
+#include "history.hpp"
+#include "insight.hpp"
+#include "library.hpp"
+#include "markdown.hpp"
+#include "network_privacy.hpp"
+#include "player.hpp"
+static void tabName(QWidget *page) {
+  int j = tabs->indexOf(page);
+  if (j < 0)
+    return;
+  QString prefix = page->property("pinned").toBool() ? "Pinned: " : "";
+  if (auto v = qobject_cast<QWebEngineView *>(page)) {
+    if (v->page()->isAudioMuted())
+      prefix += "Muted: ";
+    else if (v->page()->recentlyAudible())
+      prefix += "Playing audio: ";
+  }
+  tabs->tabBar()->setAccessibleTabName(
+      j, prefix.isEmpty() ? QString()
+                          : prefix + tabs->tabText(j).replace("&&", "&"));
+}
+static void syncSound(QWebEngineView *v) {
+  int j = tabs->indexOf(v);
+  if (j < 0)
+    return;
+  auto strip = tabs->tabBar();
+  auto old = strip->tabButton(j, QTabBar::LeftSide);
+  bool muted = v->page()->isAudioMuted();
+  Tool *button = nullptr;
+  if (muted || v->page()->recentlyAudible()) {
+    button = new Tool(muted ? "muted" : "speaker", strip);
+    button->setFixedSize(22, 22);
+    button->setAccessibleName(muted ? "Unmute tab" : "Mute tab");
+    button->setToolTip(button->accessibleName());
+    QObject::connect(button, &QPushButton::clicked, v, [v] {
+      v->page()->setAudioMuted(!v->page()->isAudioMuted());
+    });
+  }
+  strip->setTabButton(j, QTabBar::LeftSide, button);
+  if (old)
+    old->deleteLater();
+  tabName(v);
+  refreshRail();
+}
+static void closeButton(QWidget *page) {
+  tabName(page);
+  bool pin = page->property("pinned").toBool();
+  auto x = new Tool(pin ? "pin" : "close", tabs->tabBar());
+  x->setObjectName(pin ? "pin" : "close");
+  x->setAccessibleName(pin ? "Unpin tab" : "Close tab");
+  x->setToolTip(x->accessibleName());
+  x->setFixedSize(20, 20);
+  tabs->tabBar()->setTabButton(tabs->indexOf(page), QTabBar::RightSide, x);
+  QObject::connect(x, &QPushButton::clicked, page, [page] {
+    if (page->property("pinned").toBool()) {
+      setPinned(page, false);
+      return;
+    }
+    int j = tabs->indexOf(page);
+    if (j >= 0)
+      post(2, page->property("id").toInt(), tabUrl(j));
+  });
+}
+static void orderPins() {
+  int pos = 0;
+  for (int j = 0; j < tabs->count(); ++j)
+    if (tabs->widget(j)->property("pinned").toBool()) {
+      if (j != pos)
+        tabs->tabBar()->moveTab(j, pos);
+      ++pos;
+    }
+}
+static void setPinned(QWidget *page, bool on) {
+  if (!page || page->property("pinned").toBool() == on)
+    return;
+  int j = tabs->indexOf(page);
+  if (j < 0)
+    return;
+  page->setProperty("pinned", on);
+  auto old = tabs->tabBar()->tabButton(j, QTabBar::RightSide);
+  closeButton(page);
+  if (old)
+    old->deleteLater();
+  orderPins();
+  daily::changed();
+  refreshRail();
+  tabs->setProperty("pinRevision",
+                    tabs->property("pinRevision").toULongLong() + 1);
+}
+static void updateIdlePages(bool reset = false) {
+  using State = QWebEnginePage::LifecycleState;
+  const int seconds = number("sleep", 60);
+  for (int j = 0; j < tabs->count(); ++j) {
+    auto v = qobject_cast<QWebEngineView *>(tabs->widget(j));
+    if (!v)
+      continue;
+    auto pg = v->page();
+    auto idle = pg->findChild<QTimer *>("velaIdle", Qt::FindDirectChildrenOnly);
+    if (!idle) {
+      idle = new QTimer(pg);
+      idle->setObjectName("velaIdle");
+      idle->setSingleShot(true);
+      idle->setTimerType(Qt::PreciseTimer);
+      auto freeze = [v, pg, idle] {
+        if (!idle->isActive() && number("sleep", 60) > 0 &&
+            tabs->indexOf(v) >= 0 && v != view() && !v->isVisible() &&
+            !pg->isLoading() && pg->lifecycleState() == State::Active &&
+            pg->recommendedState() != State::Active)
+          pg->setLifecycleState(State::Frozen);
+      };
+      QObject::connect(idle, &QTimer::timeout, pg, freeze);
+      QObject::connect(pg, &QWebEnginePage::recommendedStateChanged, pg,
+                       freeze);
+      QObject::connect(pg, &QWebEnginePage::loadFinished, pg, freeze);
+    }
+    if (v == view() || seconds <= 0) {
+      idle->stop();
+      if (pg->lifecycleState() == State::Frozen)
+        pg->setLifecycleState(State::Active);
+    } else if (pg->lifecycleState() == State::Active &&
+               (reset || !idle->isActive()))
+      idle->start(qBound(1, seconds, 86400) * 1000);
+  }
+}
+extern "C" void action(int c, int i, const char *text) {
+  QString s = QString::fromUtf8(text);
+  if (c == 15) {
+    if (marksBar)
+      marksBar->populate(s.split('\n', Qt::SkipEmptyParts), i);
+    return;
+  }
+  if (c == 14) {
+    if (!s.isEmpty())
+      engines = s.split('\n');
+    selected = i;
+    auto name = engines.value(i);
+    bar->setPlaceholderText(bar->width() < 320 ? "Search or URL" : "Search or enter an address");
+    bar->setAccessibleDescription(bar->placeholderText());
+    selector->setToolTip("Search engine: " + name + " (Ctrl+Shift+E)");
+    selector->setAccessibleDescription(name);
+    for (auto line : tabs->findChildren<QLineEdit *>("quick"))
+      line->setPlaceholderText("Search " + name + " or enter a URL");
+    return;
+  }
+  if (c == 16) {
+    auto placeholder = new QWidget;
+    placeholder->setProperty("pendingUrl", s);
+    placeholder->setProperty("id", i);
+    placeholder->setAccessibleName("Unloaded tab");
+    int index = tabs->addTab(placeholder, QUrl(s).host());
+    tabs->setTabToolTip(index, "Loads on selection · " + QUrl(s).host());
+    closeButton(placeholder);
+    return;
+  }
+  if (c == 1 && s.isEmpty()) {
+    auto blank = home(i);
+    tabs->setCurrentIndex(tabs->addTab(blank, sail(), "New tab"));
+    closeButton(blank);
+    if (auto input = blank->findChild<QLineEdit *>("quick"))
+      input->setFocus();
+    else
+      bar->setFocus();
+    if (testMode && qEnvironmentVariableIsSet("VELA_SETTINGS_QA"))
+      QTimer::singleShot(100, win, [] {
+        preferences(
+            qBound(0, qEnvironmentVariableIntValue("VELA_SETTINGS_QA"), 3));
+      });
+    if (testMode)
+      QTimer::singleShot(850, win, [blank] {
+        bool good = tabs->count() == 1 && tabs->currentWidget() == blank &&
+                    blank->findChildren<QPushButton *>("command").size() >= 2 &&
+                    view() == nullptr && bar->accessibleName() == "Address bar";
+        qInfo() << "Native tab" << good;
+        bool saved = win->grab().save("vela-qa.png");
+        qApp->exit(good && saved ? 0 : 4);
+      });
+    return;
+  }
+  int replace = -1;
+  if (c == 3)
+    for (int j = 0; j < tabs->count(); j++)
+      if (tabs->widget(j)->property("id").toInt() == i &&
+          !qobject_cast<QWebEngineView *>(tabs->widget(j)))
+        replace = j;
+  if (c == 1 || replace >= 0) {
+    auto v = new QWebEngineView(profile, tabs);
+    siteZoom::watch(v);
+    v->setProperty("id", i);
+    daily::watch(v);
+    player::watch(v);
+    v->setAccessibleName("Web content");
+    QObject::connect(v, &QWebEngineView::iconChanged, v,
+                     [v](const QIcon &icon) {
+                       auto j = tabs->indexOf(v);
+                       if (j >= 0)
+                         tabs->setTabIcon(j, icon);
+                       if (marksBar && !icon.isNull())
+                         for (auto link : marksBar->links)
+                           if (QUrl(link->url) == v->url()) {
+                             link->siteIcon = icon;
+                             link->update();
+                           }
+                     });
+    QObject::connect(v, &QWebEngineView::loadProgress, v, [v](int percent) {
+      v->setProperty("progress", percent);
+      if (v == view())
+        bar->update();
+    });
+    QObject::connect(v, &QWebEngineView::titleChanged, v, [v](QString t) {
+      tabs->setTabText(tabs->indexOf(v), t.left(28).replace("&", "&&"));
+      tabName(v);
+      refreshRail();
+    });
+    QObject::connect(v, &QWebEngineView::urlChanged, v, [v] {
+      if (v == view())
+        address();
+    });
+    watchStyles(v);
+    QObject::connect(v, &QWebEngineView::loadFinished, v, [v, i](bool ok) {
+      if (ok)
+        post(4, i, v->url().toString());
+    });
+    QObject::connect(v->page(), &QWebEnginePage::newWindowRequested, v,
+                     [](QWebEngineNewWindowRequest &r) {
+                       if (r.isUserInitiated())
+                         post(8, 0, r.requestedUrl().toString());
+                     });
+    if (replace >= 0) {
+      auto old = tabs->widget(replace);
+      bool active = tabs->currentWidget() == old;
+      tabs->removeTab(replace);
+      v->setProperty("group", old->property("group"));
+      v->setProperty("pinned", old->property("pinned"));
+      old->deleteLater();
+      tabs->insertTab(replace, v, "Loading…");
+      if (active)
+        tabs->setCurrentWidget(v);
+    } else
+      tabs->setCurrentIndex(tabs->addTab(v, "Loading…"));
+    if (!tabs->tabBar()->tabButton(tabs->indexOf(v), QTabBar::RightSide))
+      closeButton(v);
+    QObject::connect(v->page(), &QWebEnginePage::audioMutedChanged, v,
+                     [v] { syncSound(v); });
+    QObject::connect(v->page(), &QWebEnginePage::recentlyAudibleChanged, v,
+                     [v] { syncSound(v); });
+    v->load(QUrl(s));
+    if (view() == v)
+      v->setFocus();
+    return;
+  }
+  if (c == 7) {
+    QTimer::singleShot(0, win, [s, i] { showHistory(s, i == 1); });
+    return;
+  }
+  if (c == 6 || c == 13) {
+    QTimer::singleShot(0, win, [s, c, i] {
+      QDialog d(win);
+      const bool overflow = c == 6 && i > 0;
+      d.setWindowTitle(c == 13    ? "Jump to"
+                       : overflow ? "Hidden bookmarks"
+                                  : "Library");
+      d.resize(qMin(win->width(), 680), 420);
+      QVBoxLayout layout(&d);
+      QLineEdit query;
+      if (overflow)
+        query.setAccessibleName("Search hidden bookmarks");
+      query.setPlaceholderText(overflow ? "Search hidden bookmarks"
+                               : c == 13
+                                   ? "Search open tabs, bookmarks and history"
+                                   : "Filter by address");
+      QListWidget list;
+      layout.addWidget(&query);
+      QLabel matches;
+      if (overflow)
+        layout.addWidget(&matches);
+      layout.addWidget(&list);
+      list.setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+      list.setTextElideMode(Qt::ElideMiddle);
+      list.setStyleSheet(
+          "QListWidget{border:none} "
+          "QListWidget::item{padding:10px;border-radius:6px} "
+          "QListWidget::item:selected{background:#44352e;color:#ffae84}");
+      if (c == 13)
+        for (int j = 0; j < tabs->count(); j++) {
+          auto v = tabs->widget(j);
+          auto item = new QListWidgetItem(
+              "TAB    " + tabs->tabText(j) + "    " + tabUrl(j), &list);
+          item->setData(Qt::UserRole, v->property("id"));
+        }
+      for (const auto &url :
+           s.split('\n', Qt::SkipEmptyParts).mid(overflow ? i - 1 : 0))
+        new QListWidgetItem(url, &list);
+      if (!list.count()) {
+        win->statusBar()->showMessage("Nothing here yet", 2500);
+        return;
+      }
+      list.setCurrentRow(0);
+      matches.setText(QString("%1 more bookmarks").arg(list.count()));
+      QObject::connect(&query, &QLineEdit::textChanged, &d, [&](QString t) {
+        list.setCurrentRow(-1);
+        int found = 0;
+        for (int k = 0; k < list.count(); k++) {
+          auto a = list.item(k);
+          a->setHidden(!a->text().contains(t, Qt::CaseInsensitive));
+          if (!a->isHidden())
+            ++found;
+          if (!a->isHidden() && list.currentRow() < 0)
+            list.setCurrentRow(k);
+        }
+        if (overflow)
+          matches.setText(found == 1
+                              ? "1 matching bookmark"
+                              : QString("%1 matching bookmarks").arg(found));
+      });
+      QObject::connect(&query, &QLineEdit::returnPressed, &d, &QDialog::accept);
+      QObject::connect(&list, &QListWidget::itemActivated, &d,
+                       &QDialog::accept);
+      query.setFocus();
+      if (d.exec() != QDialog::Accepted)
+        return;
+      auto sel = list.currentItem();
+      if (!sel || sel->isHidden())
+        return;
+      int n = sel->data(Qt::UserRole).toInt();
+      if (!n) {
+        post(8, 0, sel->text());
+        return;
+      }
+      for (int k = 0; k < tabs->count(); k++)
+        if (tabs->widget(k)->property("id").toInt() == n)
+          tabs->setCurrentIndex(k);
+    });
+    return;
+  }
+  if (c == 9) {
+    win->statusBar()->showMessage(s, 2000);
+    return;
+  }
+  for (int j = 0; j < tabs->count(); j++) {
+    auto v = qobject_cast<QWebEngineView *>(tabs->widget(j));
+    if (tabs->widget(j)->property("id").toInt() != i)
+      continue;
+    if (c == 2) {
+      auto old = tabs->widget(j);
+      tabs->removeTab(j);
+      QTimer::singleShot(0, win, refreshRail);
+      old->deleteLater();
+      daily::changed();
+    }
+    if (c == 3 && v) {
+      v->setFocus();
+      v->load(QUrl(s));
+    }
+    return;
+  }
+}
+extern "C" int ui(bool priv, bool smoke) {
+  testMode = smoke;
+  int argc = 1;
+  char name[] = "vela";
+  char *argv[] = {name, nullptr};
+  QApplication app(argc, argv);
+  app.setApplicationName("Vela");
+  load_fonts();
+  app.setDesktopFileName("vela");
+  app.setWindowIcon(sail());
+  if (!privacy::start()) {
+    QMessageBox::critical(nullptr, "Network privacy",
+                          "Invalid secure DNS settings. Choose another "
+                          "provider before browsing.");
+    privacy::panel();
+    return 1;
+  }
+  QWebEngineProfile *p =
+      priv ? new QWebEngineProfile(&app) : new QWebEngineProfile("Vela", &app);
+  profile = p;
+  privacy::install(p);
+  p->setPersistentPermissionsPolicy(
+      QWebEngineProfile::PersistentPermissionsPolicy::AskEveryTime);
+  QMainWindow w;
+  win = &w;
+  pendingCacheClear();
+  w.setWindowIcon(sail());
+  w.setWindowTitle(priv ? "Vela · Private browsing" : "Vela");
+  w.resize(smoke && qEnvironmentVariableIsSet("VELA_NARROW") ? 420 : 1120, 760);
+  auto box = new QWidget;
+  box->setObjectName("shell");
+  w.setCentralWidget(box);
+  auto l = new QVBoxLayout(box);
+  l->setContentsMargins(0, 0, 0, 0);
+  l->setSpacing(0);
+  mainPane = new QWidget;
+  mainPane->setObjectName("mainPane");
+  auto primary = new QVBoxLayout(mainPane);
+  primary->setContentsMargins(0, 0, 0, 0);
+  primary->setSpacing(0);
+  navBar = new QWidget;
+  navBar->setObjectName("navBar");
+  primary->addWidget(navBar);
+  if (!priv) {
+    marksBar = new BookmarksBar;
+    primary->addWidget(marksBar);
+  }
+  auto row = new QHBoxLayout(navBar);
+  row->setContentsMargins(6, 7, 6, 7);
+  row->setSpacing(1);
+
+  tabs = new Deck;
+  primary->addWidget(tabs, 1);
+  tabs->setTabsClosable(false);
+  tabs->setMovable(true);
+  tabs->setDocumentMode(true);
+  tabs->setElideMode(Qt::ElideRight);
+  splitter = new QSplitter(Qt::Horizontal);
+  l->addWidget(splitter);
+  initLibrary();
+  tabs->setAccessibleName("Browser tabs");
+  tabs->tabBar()->setAccessibleName("Tab strip");
+  class Address final : public Field {
+  public:
+    void paintEvent(QPaintEvent *e) override {
+      Field::paintEvent(e);
+      if (!view())
+        return;
+      int progress = view()->property("progress").toInt();
+      if (progress <= 0 || progress >= 100)
+        return;
+      QPainter p(this);
+      p.fillRect(8, height() - 2, (width() - 16) * progress / 100, 2,
+                 QColor(win->property("ink").toString()));
+    }
+  };
+  bar = new Address;
+  bar->setAccessibleName("Address bar");
+  bar->setAccessibleDescription("Enter a web address or search DuckDuckGo");
+  bar->setObjectName("address-bar");
+  bar->setPlaceholderText("Search DuckDuckGo or enter a web address");
+  bar->setClearButtonEnabled(false);
+  bar->setMinimumWidth(54);
+  w.setStyleSheet(R"css(
+ QWidget{background:#161617;color:#deddd8;font:14px 'Schibsted Grotesk'}
+ QPushButton{border:none;background:transparent;font-size:18px;min-width:30px;min-height:30px;border-radius:4px}
+ QPushButton:hover,QMenu::item:selected{background:#313131;color:white}
+ QPushButton:focus{border:1px solid #d88a65}
+ QPushButton#command{border:0;border-top:1px solid #353536;border-radius:0;text-align:left}
+ QPushButton#command:focus{background:#383432}
+ QLineEdit{border:1px solid #39393a;background:#222223;border-radius:5px;padding:7px 12px;selection-background-color:#755443}
+ QLineEdit:focus{border-color:#b87b5b}
+ QMenu::item{padding:7px 14px}QTabWidget::pane{border:0} QTabBar::tab{min-width:136px;text-align:left;padding:6px 10px;color:#a6a6a3;margin:0px 0px 3px 6px;border-radius:6px}
+ QTabBar::tab:selected{background:#2b3038;color:#f2eee7}
+ QPushButton#close{min-width:0;min-height:0}
+ QFrame#engines{border:1px solid #44413e;background:#161617}
+ QPushButton#provider{font:14px 'Schibsted Grotesk';min-width:188px;text-align:left;padding:3px 12px;border-radius:0;border-left:2px solid transparent}
+ QPushButton#provider[active="true"]{border-left:2px solid #ff8955;color:#ffad7c;background:#30251f}
+ QPushButton#provider:focus{background:#393736}
+ QTabBar::tab:!selected:hover{background:#252930}
+ QLineEdit#quick{background:transparent;color:#f2f6ff;placeholder-text-color:#e0e8ef;font:15px 'Schibsted Grotesk';border:1px solid transparent;padding:6px 10px;border-radius:0}
+ QLineEdit#quick:focus{border-color:transparent}
+ QLineEdit#address-bar{border-radius:0;placeholder-text-color:#aab1bb;background:transparent;border:1px solid transparent}
+ QLineEdit#address-bar:focus{border-color:transparent}
+ QMenu{background:#1b2027;padding:6px;border:1px solid #41464e}QMenu::item{padding:7px 22px 7px 12px;border-radius:5px}QMenu::item:selected{background:#323a45}
+ QWidget#mainPane,QWidget#navBar,QWidget#splitNav,QWidget#sidebar,QSplitter{background:#101822}QSplitter::handle{background:#263441}QSplitter::handle:hover{background:#ffad7c} QWidget#shell{background:#101822}QTabWidget,QTabBar{background:transparent}QScrollArea{border:0}
+ )css");
+  tabs->tabBar()->setDrawBase(false);
+  auto btn = [&](QString t, QString hint, auto fn) {
+    auto b = new Tool(t);
+    if (t == "next" || t == "go" || t == "reload")
+      b->setProperty("option", hint);
+    b->setToolTip(hint);
+    b->setAccessibleName(hint);
+    row->addWidget(b);
+    QObject::connect(b, &QPushButton::clicked, &w, fn);
+    return b;
+  };
+  auto backTool = btn("back", "Back", [] {
+    if (view())
+      view()->back();
+  });
+  auto forwardTool = btn("next", "Forward", [] {
+    if (view())
+      view()->forward();
+  });
+  auto reloadTool = btn("reload", "Reload", [] {
+    if (view())
+      view()->reload();
+  });
+  selector = new Tool("search", bar);
+  selector->setAccessibleName("Search engine");
+  selector->setToolTip("Search engine    Ctrl+Shift+E");
+  QObject::connect(selector, &QPushButton::clicked, &w, selectEngine);
+  row->addSpacing(6);
+  row->addWidget(bar, 1);
+  row->addSpacing(6);
+  auto engineKey = new QShortcut(QKeySequence("Ctrl+Shift+E"), &w);
+  QObject::connect(engineKey, &QShortcut::activated, &w, selectEngine);
+  auto go = new Tool("go", bar);
+  go->setProperty("option", "Go to address");
+  go->setAccessibleName("Go to address");
+  go->setToolTip("Go to address    Enter");
+  QObject::connect(go, &QPushButton::clicked, &w,
+                   [] { post(3, id(), bar->text()); });
+  auto inside = new QHBoxLayout(bar);
+  inside->setContentsMargins(2, 0, 2, 0);
+  inside->addWidget(selector);
+  inside->addStretch();
+  inside->addWidget(go);
+  bar->setTextMargins(26, 0, 26, 0);
+  bar->setMinimumHeight(36);
+  btn("add", "New tab", [] { post(1, 0); });
+  auto menu = new QMenu(&w);
+  auto mb = btn("menu", "Menu", [menu] {
+    auto anchor = win->findChild<QPushButton *>("menuButton");
+    menu->popup(anchor->mapToGlobal(QPoint(
+        anchor->width() - menu->sizeHint().width(), anchor->height() + 4)));
+  });
+  mb->setObjectName("menuButton");
+  Q_UNUSED(mb);
+  auto item = [&](QString t, QString k, auto f) {
+    auto a = menu->addAction(t);
+    a->setShortcut(QKeySequence(k));
+    w.addAction(a);
+    QObject::connect(a, &QAction::triggered, &w, f);
+  };
+  daily::setupDownloads();
+  player::setup();
+  daily::shortcuts();
+  item("Save page as Markdown…", "Ctrl+Shift+M", markdown::save);
+  item("Save page as PDF…", "Ctrl+P", daily::exportPdf);
+  item("Duplicate tab", "Ctrl+Shift+K", [] {
+    auto u = tabUrl(tabs->currentIndex());
+    if (u.isEmpty())
+      post(1, 0);
+    else if (daily::webPage(QUrl(u)))
+      post(8, 0, u);
+  });
+  item("Mute or unmute tab", "Ctrl+M", [] {
+    if (auto v = view())
+      v->page()->setAudioMuted(!v->page()->isAudioMuted());
+  });
+  item("Downloads", "Ctrl+J", [] {
+    daily::downloads->show();
+    daily::downloads->raise();
+    daily::downloads->activateWindow();
+  });
+  QAction *previousSession = nullptr;
+  if (!priv) {
+    previousSession = menu->addAction("Restore previous session");
+  }
+  auto pin = menu->addAction("Pin tab");
+  pin->setCheckable(true);
+  pin->setShortcut(QKeySequence("Ctrl+Shift+Y"));
+  w.addAction(pin);
+  QObject::connect(menu, &QMenu::aboutToShow, &w, [pin] {
+    pin->setChecked(tabs->currentWidget() &&
+                    tabs->currentWidget()->property("pinned").toBool());
+  });
+  QObject::connect(pin, &QAction::triggered, &w, [] {
+    auto page = tabs->currentWidget();
+    if (page)
+      setPinned(page, !page->property("pinned").toBool());
+  });
+  auto barTabs = tabs->tabBar();
+  barTabs->setContextMenuPolicy(Qt::CustomContextMenu);
+  QObject::connect(
+      barTabs, &QWidget::customContextMenuRequested, &w, [barTabs](QPoint pos) {
+        auto j = barTabs->tabAt(pos);
+        if (j < 0)
+          return;
+        QPointer<QWidget> page = tabs->widget(j);
+        bool on = page->property("pinned").toBool();
+        QMenu m(win);
+        auto toggle = m.addAction(on ? "Unpin tab" : "Pin tab");
+        auto web = qobject_cast<QWebEngineView *>(page.data());
+        auto sound =
+            web ? m.addAction(web->page()->isAudioMuted() ? "Unmute tab"
+                                                          : "Mute tab")
+                : nullptr;
+        auto close = m.addAction("Close tab");
+        auto choice = m.exec(barTabs->mapToGlobal(pos));
+        if (!page || tabs->indexOf(page) < 0)
+          return;
+        if (sound && choice == sound)
+          web->page()->setAudioMuted(!web->page()->isAudioMuted());
+        else if (choice == toggle)
+          setPinned(page, !on);
+        else if (choice == close)
+          post(2, page->property("id").toInt(), tabUrl(tabs->indexOf(page)));
+      });
+  QObject::connect(barTabs, &QTabBar::tabMoved, &w, [] {
+    QTimer::singleShot(0, win, [] {
+      orderPins();
+      refreshRail();
+    });
+  });
+  item("Vertical tabs", "Ctrl+Alt+V", toggleRail);
+  item("Group current tab…", "Ctrl+Alt+G", groupCurrent);
+  item("Independent reader…", "Ctrl+Alt+R", [] { insight::open(true); });
+  if (!priv)
+    item("Share tab with local AI…", "Ctrl+Alt+A",
+         [] { insight::open(false); });
+  item("Split view", "Ctrl+Alt+S", toggleSplit);
+  if (!priv)
+    item("Workspaces…", "Ctrl+Alt+W", manageSpaces);
+  auto protection = menu->addAction("Block ads and trackers");
+  protection->setCheckable(true);
+  auto cookies = menu->addAction("Block third-party cookies");
+  cookies->setCheckable(true);
+  if (!priv)
+    item("Network privacy…", "Ctrl+Alt+D", privacy::panel);
+  item("Site protection…", "Ctrl+Alt+I", protectionPanel);
+  menu->addSeparator();
+  item("Settings", "Ctrl+,", [] { preferences(); });
+  if (!priv)
+    item("Import browser data…", "", [] { preferences(3); });
+  item("Jump to…", "Ctrl+K", [] { post(13, 0); });
+  item("Reopen closed tab", "Ctrl+Shift+T", [] { post(10, 0); });
+  item("Next tab", "Ctrl+Tab", [] {
+    player::leave();
+    if (tabs->count())
+      tabs->setCurrentIndex((tabs->currentIndex() + 1) % tabs->count());
+  });
+  item("Previous tab", "Ctrl+Shift+Tab", [] {
+    if (tabs->count())
+      tabs->setCurrentIndex((tabs->currentIndex() + tabs->count() - 1) %
+                            tabs->count());
+  });
+  item("Zoom in", "Ctrl+=", [] { siteZoom::change(1); });
+  auto zoomPlus = new QShortcut(QKeySequence("Ctrl++"), &w);
+  QObject::connect(zoomPlus, &QShortcut::activated, &w,
+                   [] { siteZoom::change(1); });
+  item("Zoom out", "Ctrl+-", [] { siteZoom::change(-1); });
+  item("Reset zoom", "Ctrl+0", [] { siteZoom::change(0); });
+  item("New tab", "Ctrl+T", [] {
+    player::leave();
+    post(1, 0);
+  });
+  item("Close tab", "Ctrl+W", [] {
+    player::leave();
+    if (id())
+      post(2, id(), tabUrl(tabs->currentIndex()));
+  });
+  item("Focus address bar", "Ctrl+L", [] {
+    player::leave();
+    bar->setFocus();
+    bar->selectAll();
+  });
+  item("Reload", "Ctrl+R", [] {
+    if (view())
+      view()->reload();
+  });
+  auto findBar = new FindBar(box);
+  l->addWidget(findBar);
+  item("Find in page", "Ctrl+F", [findBar] { findBar->open(); });
+  if (!priv) {
+#ifdef VELA_KEYRING
+    item("Passwords…", "Ctrl+Alt+P", [] {
+      extern void managePassword(QWidget *, QWebEngineView *);
+      managePassword(win, view());
+    });
+#endif
+    item("Save workspace", "Ctrl+Shift+S", [] {
+      QStringList pages;
+      for (int j = 0; j < tabs->count(); j++)
+        pages << tabUrl(j);
+      post(11, 0, pages.join('\n'));
+    });
+    item("Open saved workspace", "Ctrl+Shift+U", [] { post(12, 0); });
+    showMarks = menu->addAction("Show bookmarks bar");
+    showMarks->setCheckable(true);
+    showMarks->setShortcuts(
+        {QKeySequence("Ctrl+B"), QKeySequence("Ctrl+Shift+B")});
+    w.addAction(showMarks);
+    QObject::connect(showMarks, &QAction::toggled, &w, [](bool on) {
+      prefs["marksBar"] = int(on);
+      syncLook(true);
+    });
+    item("Add or remove bookmark", "Ctrl+D", [] {
+      if (view())
+        post(5, id(), view()->url().toString());
+    });
+    item("Bookmarks", "Ctrl+Shift+O", [] { post(6, 0); });
+    item("History", "Ctrl+H", [] { post(7, 0); });
+    item("Clear browsing data…", "Ctrl+Shift+Delete", [] { post(7, 1); });
+    item("New private window", "Ctrl+Shift+N", [] {
+      QProcess::startDetached(QCoreApplication::applicationFilePath(),
+                              {"--private"});
+    });
+    addons::init(p->extensionManager());
+    item("Manage extensions…", "Ctrl+Shift+X", addons::show);
+    item("Load unpacked extension…", "", addons::session);
+    auto extButton = new Tool("extensions");
+    extButton->setToolTip("Extensions    Ctrl+Shift+X");
+    extButton->setAccessibleName("Extensions");
+    row->insertWidget(row->indexOf(mb), extButton);
+    QObject::connect(extButton, &QPushButton::clicked, &w, addons::show);
+  }
+  QObject::connect(bar, &QLineEdit::returnPressed, &w,
+                   [] { post(3, id(), bar->text()); });
+  QObject::connect(tabs, &QTabWidget::tabCloseRequested, &w, [](int j) {
+    post(2, tabs->widget(j)->property("id").toInt(), tabUrl(j));
+  });
+  QObject::connect(tabs, &QTabWidget::currentChanged, &w, [] {
+    address();
+    auto current = tabs->currentWidget();
+    if (current && current->property("pendingUrl").isValid()) {
+      bar->setText(current->property("pendingUrl").toString());
+      QTimer::singleShot(0, current, [current] {
+        if (current == tabs->currentWidget() &&
+            current->property("pendingUrl").isValid())
+          event(3, id(), current->property("pendingUrl").toString().toUtf8());
+      });
+    }
+    updateIdlePages();
+  });
+  sleepSetting = [] { updateIdlePages(true); };
+  setupLook();
+  siteZoom::load();
+  if (!priv)
+    daily::setupSession(l, previousSession);
+  guard = new Protection(p);
+  p->setUrlRequestInterceptor(guard);
+  guard->enabled = number("filter", 1);
+  protection->setChecked(guard->enabled);
+  cookies->setChecked(number("cookies", 1));
+  auto setCookies = [p](bool on) {
+    p->cookieStore()->setCookieFilter(
+        [on](const QWebEngineCookieStore::FilterRequest &r) {
+          return !on || !r.thirdParty;
+        });
+  };
+  setCookies(cookies->isChecked());
+  QObject::connect(protection, &QAction::toggled, &w, [](bool on) {
+    guard->enabled = on;
+    prefs["filter"] = on;
+    syncLook(true);
+  });
+  QObject::connect(cookies, &QAction::toggled, &w, [setCookies](bool on) {
+    setCookies(on);
+    prefs["cookies"] = on;
+    syncLook(true);
+  });
+  w.show();
+  showRail(number("vertical", 0));
+  auto updateTools = [=] {
+    auto v = view();
+    backTool->setEnabled(v && v->history()->canGoBack());
+    forwardTool->setEnabled(v && v->history()->canGoForward());
+    reloadTool->setEnabled(v != nullptr);
+  };
+  QObject::connect(tabs, &QTabWidget::currentChanged, &w, updateTools);
+  QObject::connect(bar, &QLineEdit::textChanged, &w, updateTools);
+  post(0, 0);
+  updateTools();
+#ifdef VELA_UI_TESTS
+#include "tests/browser.hpp"
+#include "tests/daily.hpp"
+#include "tests/extensions.hpp"
+#include "tests/shields.hpp"
+#endif
+  if (smoke)
+    QTimer::singleShot(12000, &w, [] { qApp->exit(3); });
+  return app.exec();
+}

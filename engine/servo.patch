@@ -1,0 +1,310 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index dc0b44fad..c8bc00a1e 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -128,6 +128,39 @@ dependencies = [
+  "winit",
+ ]
+ 
++[[package]]
++name = "adblock"
++version = "0.13.7"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6c8c9cc951cbdcb3a8687dc2d604e8faa1cec36adadb119ff90ee005b594c7e3"
++dependencies = [
++ "addr",
++ "arrayvec",
++ "base64 0.23.1",
++ "bitflags 2.13.2",
++ "flatbuffers",
++ "idna",
++ "itertools 0.14.0",
++ "memchr",
++ "percent-encoding",
++ "regex",
++ "rustc-hash 2.1.4",
++ "seahash",
++ "serde",
++ "serde_json",
++ "thiserror 1.0.69",
++]
++
++[[package]]
++name = "addr"
++version = "0.15.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a93b8a41dbe230ad5087cc721f8d41611de654542180586b315d9f4cf6b72bef"
++dependencies = [
++ "psl",
++ "psl-types",
++]
++
+ [[package]]
+ name = "addr2line"
+ version = "0.25.1"
+@@ -2156,7 +2189,7 @@ dependencies = [
+  "libc",
+  "option-ext",
+  "redox_users",
+- "windows-sys 0.101.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -2784,6 +2817,16 @@ version = "0.5.9"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175"
+ 
++[[package]]
++name = "flatbuffers"
++version = "25.12.19"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "35f6839d7b3b98adde531effaf34f0c2badc6f4735d26fe74709d8e513a96ef3"
++dependencies = [
++ "bitflags 2.13.2",
++ "rustc_version",
++]
++
+ [[package]]
+ name = "flate2"
+ version = "1.1.9"
+@@ -7166,6 +7209,21 @@ dependencies = [
+  "syn 2.0.119",
+ ]
+ 
++[[package]]
++name = "psl"
++version = "2.1.278"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a389ccc4db30e33615745df51ee7462554c95526b733c449030cb429db8e44df"
++dependencies = [
++ "psl-types",
++]
++
++[[package]]
++name = "psl-types"
++version = "2.0.11"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "33cb294fe86a74cbcf50d4445b37da762029549ebeea341421c7c70370f86cac"
++
+ [[package]]
+ name = "pxfm"
+ version = "0.2.1"
+@@ -7953,6 +8011,12 @@ dependencies = [
+  "sea-query",
+ ]
+ 
++[[package]]
++name = "seahash"
++version = "4.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
++
+ [[package]]
+ name = "sec1"
+ version = "0.8.1"
+@@ -9161,6 +9225,7 @@ dependencies = [
+ name = "servo-net"
+ version = "0.9.0"
+ dependencies = [
++ "adblock",
+  "async-compression",
+  "async-recursion",
+  "async-tungstenite",
+diff --git a/components/config/prefs.rs b/components/config/prefs.rs
+index 4550f05b9..c2740cdab 100644
+--- a/components/config/prefs.rs
++++ b/components/config/prefs.rs
+@@ -391,6 +391,12 @@ pub struct Preferences {
+     /// associated with multiple IP addresses, this timeout will be divided equally among
+     /// each IP address.
+     pub network_connection_timeout: u64,
++    /// User opt-in shared by HTTP, Window and WorkerNavigator.
++    pub vela_global_privacy_control: bool,
++    /// Reject cross-site sendBeacon requests independently of the GPC signal.
++    pub vela_block_cross_site_beacons: bool,
++    /// Apply the embedded EasyList and EasyPrivacy network rules to subresources.
++    pub vela_network_filters: bool,
+     pub network_enforce_tls_enabled: bool,
+     pub network_enforce_tls_localhost: bool,
+     pub network_enforce_tls_onion: bool,
+@@ -624,6 +630,9 @@ impl Preferences {
+             media_glvideo_enabled: false,
+             media_testing_enabled: false,
+             network_connection_timeout: 15,
++            vela_global_privacy_control: false,
++            vela_block_cross_site_beacons: true,
++            vela_network_filters: true,
+             network_enforce_tls_enabled: false,
+             network_enforce_tls_localhost: false,
+             network_enforce_tls_onion: false,
+diff --git a/components/net/Cargo.toml b/components/net/Cargo.toml
+index 9b83eac6e..8f1089bc8 100644
+--- a/components/net/Cargo.toml
++++ b/components/net/Cargo.toml
+@@ -22,7 +22,11 @@ devtools = ["dep:devtools_traits"]
+ test-util = ["hyper-util/server-graceful", "dep:servo-default-resources", "net_traits/test-util"]
+ tracing = ["dep:tracing"]
+ 
++[build-dependencies]
++adblock = { version = "=0.13.7", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
++
+ [dependencies]
++adblock = { version = "=0.13.7", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+ aws-lc-rs = { workspace = true, optional = true }
+ async-compression = { workspace = true, features = ["brotli", "gzip", "tokio", "zlib", "zstd"] }
+ async-recursion = { workspace = true }
+diff --git a/components/net/http_loader.rs b/components/net/http_loader.rs
+index f35fc8df6..450f46ca9 100644
+--- a/components/net/http_loader.rs
++++ b/components/net/http_loader.rs
+@@ -905,6 +905,29 @@ pub(crate) async fn http_fetch(
+     // Step 1. Let request be fetchParams’s request.
+     let request = &mut fetch_params.request;
+ 
++    if pref!(vela_network_filters) && crate::vela_filters::blocks(request) {
++        return Response::network_error(NetworkError::ResourceLoadError(
++            "Request blocked by Vela network filters".into(),
++        ));
++    }
++
++    // Vela: check each HTTP hop before service workers and CORS preflights.
++    // A same-site collector may redirect to a third party. Fail closed if the
++    // sending document has no comparable origin.
++    if request.initiator == Initiator::Beacon && pref!(vela_block_cross_site_beacons) {
++        let destination = request.current_url().origin();
++        let permitted = matches!(
++            &request.origin,
++            Origin::Origin(source) if source.scheme() == destination.scheme() &&
++                is_schemelessy_same_site(source, &destination)
++        );
++        if !permitted {
++            return Response::network_error(NetworkError::ResourceLoadError(
++                "Cross-site beacon blocked by Vela".into(),
++            ));
++        }
++    }
++
+     // Step 2. Let response and internalResponse be null.
+     let mut response: Option<Response> = None;
+ 
+@@ -1562,6 +1585,15 @@ async fn http_network_or_cache_fetch(
+             .typed_insert::<UserAgent>(context.user_agent.parse().unwrap());
+     }
+ 
++    // Vela: derive the signal from the user's choice on every network hop.
++    if pref!(vela_global_privacy_control) {
++        http_request
++            .headers
++            .insert("sec-gpc", HeaderValue::from_static("1"));
++    } else {
++        http_request.headers.remove("sec-gpc");
++    }
++
+     // Steps 8.16 to 8.18
+     append_cache_data_to_headers(http_request);
+ 
+diff --git a/components/net/lib.rs b/components/net/lib.rs
+index c5ca178e8..2e3b80c3a 100644
+--- a/components/net/lib.rs
++++ b/components/net/lib.rs
+@@ -25,6 +25,7 @@ pub mod resource_thread;
+ pub mod subresource_integrity;
+ #[cfg(feature = "test-util")]
+ pub mod test_util;
++mod vela_filters;
+ mod websocket_loader;
+ 
+ /// An implementation of the [Fetch specification](https://fetch.spec.whatwg.org/)
+diff --git a/components/script/dom/navigator/navigator.rs b/components/script/dom/navigator/navigator.rs
+index 0d5bf7efc..4b25bdbbd 100644
+--- a/components/script/dom/navigator/navigator.rs
++++ b/components/script/dom/navigator/navigator.rs
+@@ -17,7 +17,7 @@ use js::context::JSContext;
+ use js::rust::MutableHandleValue;
+ use net_traits::blob_url_store::UrlWithBlobClaim;
+ use net_traits::request::{
+-    CredentialsMode, Destination, RequestBuilder, RequestId, RequestMode,
++    CredentialsMode, Destination, Initiator, RequestBuilder, RequestId, RequestMode,
+     is_cors_safelisted_request_content_type,
+ };
+ use net_traits::{FetchMetadata, NetworkError, ResourceFetchTiming};
+@@ -385,6 +385,11 @@ impl NavigatorMethods<crate::DomTypeHolder> for Navigator {
+         to_frozen_array(cx, &[self.Language()], retval)
+     }
+ 
++    /// <https://w3c.github.io/gpc/>
++    fn GlobalPrivacyControl(&self) -> bool {
++        pref!(vela_global_privacy_control)
++    }
++
+     /// <https://html.spec.whatwg.org/multipage/#dom-navigator-online>
+     fn OnLine(&self) -> bool {
+         ScriptThread::online()
+@@ -603,6 +608,7 @@ impl NavigatorMethods<crate::DomTypeHolder> for Navigator {
+             global.get_referrer(),
+         )
+         .mode(cors_mode)
++        .initiator(Initiator::Beacon)
+         .destination(Destination::None)
+         .with_global_scope(&global)
+         .method(http::Method::POST)
+diff --git a/components/script/dom/workers/workernavigator.rs b/components/script/dom/workers/workernavigator.rs
+index 0e2ac6872..6cf339237 100644
+--- a/components/script/dom/workers/workernavigator.rs
++++ b/components/script/dom/workers/workernavigator.rs
+@@ -109,6 +109,11 @@ impl WorkerNavigatorMethods<crate::DomTypeHolder> for WorkerNavigator {
+         to_frozen_array(cx, &[self.Language()], retval)
+     }
+ 
++    /// <https://w3c.github.io/gpc/>
++    fn GlobalPrivacyControl(&self) -> bool {
++        pref!(vela_global_privacy_control)
++    }
++
+     /// <https://html.spec.whatwg.org/multipage/#dom-navigator-online>
+     fn OnLine(&self) -> bool {
+         self.global()
+diff --git a/components/script_bindings/webidls/Navigator.webidl b/components/script_bindings/webidls/Navigator.webidl
+index 9e28fbc81..37cab7d00 100644
+--- a/components/script_bindings/webidls/Navigator.webidl
++++ b/components/script_bindings/webidls/Navigator.webidl
+@@ -10,6 +10,13 @@ interface Navigator {
+ Navigator includes NavigatorID;
+ Navigator includes NavigatorLanguage;
+ Navigator includes NavigatorOnLine;
++Navigator includes GlobalPrivacyControl;
++
++// https://w3c.github.io/gpc/
++interface mixin GlobalPrivacyControl {
++  readonly attribute boolean globalPrivacyControl;
++};
++
+ Navigator includes NavigatorContentUtils;
+ Navigator includes NavigatorPlugins;
+ Navigator includes NavigatorCookies;
+diff --git a/components/script_bindings/webidls/WorkerNavigator.webidl b/components/script_bindings/webidls/WorkerNavigator.webidl
+index 7e80fe9a0..853f6a34b 100644
+--- a/components/script_bindings/webidls/WorkerNavigator.webidl
++++ b/components/script_bindings/webidls/WorkerNavigator.webidl
+@@ -8,6 +8,7 @@ interface WorkerNavigator {};
+ WorkerNavigator includes NavigatorID;
+ WorkerNavigator includes NavigatorLanguage;
+ WorkerNavigator includes NavigatorOnLine;
++WorkerNavigator includes GlobalPrivacyControl;
+ WorkerNavigator includes NavigatorConcurrentHardware;
+ 
+ // https://w3c.github.io/permissions/#navigator-and-workernavigator-extension
+diff --git a/components/shared/net/request.rs b/components/shared/net/request.rs
+index 4367e20cb..f14a22ba3 100644
+--- a/components/shared/net/request.rs
++++ b/components/shared/net/request.rs
+@@ -53,6 +53,8 @@ pub enum Initiator {
+     XSLT,
+     Prefetch,
+     Link,
++    /// Vela internal marker. Do not infer this from keepalive POSTs.
++    Beacon,
+ }
+ 
+ /// A request [destination](https://fetch.spec.whatwg.org/#concept-request-destination)

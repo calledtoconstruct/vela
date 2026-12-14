@@ -1,0 +1,18 @@
+[package]
+name="vela"
+version="0.1.0-beta.1"
+publish=false
+edition="2021"
+[dependencies]
+adblock = { version = "=0.13.7", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde_json="1"
+url="2"
+[build-dependencies]
+adblock = { version = "=0.13.7", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+cc="1"
+pkg-config="0.3"
+[profile.release]
+strip=true
+[features]
+ui-tests=[]
