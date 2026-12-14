@@ -251,14 +251,28 @@ unsafe extern "C" fn coast_bytes(length: *mut usize) -> *const u8 {
     ART.as_ptr()
 }
 fn main() {
-    if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
-        println!("Vela {} (Qt WebEngine)", env!("CARGO_PKG_VERSION"));
-        return;
-    }
-    if std::env::args().nth(1).as_deref() == Some("agent") {
-        agent::run()
-    }
     let args: Vec<_> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--help" | "-h") => {
+            println!(
+                "Vela {} (Qt WebEngine)\n\n\
+                 Usage: vela [--private] [URL]\n\
+                 Open an HTTP or HTTPS address, or start with a new tab.\n\n\
+                 --private     Open a private window. This does not hide your IP.\n\
+                 -V, --version Show the installed version.\n\
+                 -h, --help    Show this help without opening a window.\n\n\
+                 For the separate reader, run: vela agent --help",
+                env!("CARGO_PKG_VERSION")
+            );
+            return;
+        }
+        Some("--version" | "-V") => {
+            println!("Vela {} (Qt WebEngine)", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Some("agent") => agent::run(),
+        _ => {}
+    }
     let private = args.iter().any(|s| s == "--private");
     let smoke = args.iter().any(|s| s == "--smoke");
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());

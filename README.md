@@ -6,16 +6,17 @@
 
 Vela otwiera zapisaną sesję bez ładowania wszystkich kart naraz. Wpisz fragment nazwy lub grupy w wyszukiwarce kart. Dopiero gdy wybierzesz uśpioną stronę, przeglądarka ją pobierze.
 
-[Uruchomienie](#uruchomienie) · [Testy](docs/TESTING.md) · [Ograniczenia bety](CHANGELOG.md) · [Vela Engine](engine/README.md)
+[Uruchomienie](#uruchomienie) · [Testy](docs/TESTING.md) · [Współpraca](CONTRIBUTING.md) · [Ograniczenia bety](CHANGELOG.md) · [Vela Engine](engine/README.md)
 
 ## Uruchomienie
 
 Beta ze źródeł. Sprawdzona na Linuksie x86_64 z Waylandem i Qt WebEngine 6.140.0. Potrzebujesz aktualnego Rust z Cargo, kompilatora C++20, pkg-config, libsecret, Qt 6 WebEngine Widgets i obsługi WebP. Na Arch Linux odpowiadają im pakiety `rust`, `base-devel`, `libsecret`, `qt6-webengine` i `qt6-imageformats`. Używaj aktualnych pakietów systemowych.
 
 ```sh
-git clone --branch v0.1.0-beta.1 https://github.com/forgoneops/vela.git
+git clone https://github.com/forgoneops/vela.git
 cd vela/desktop
 cargo build --locked --release
+target/release/vela --help
 target/release/vela --version
 target/release/vela --private
 ```
