@@ -1,19 +1,21 @@
-# Współpraca przy Veli
+# Contributing to Vela
 
-Zmiany trafiają na `main` przez pull request. Zacznij od aktualnego `main` i utwórz osobną gałąź dla jednej zmiany. Jeśli poprawiasz błąd, pokaż najpierw przypadek, w którym poprzednia wersja zawodzi.
+Use English for documentation, code comments, UI text, diagnostics, issues, commits and pull requests. Keep upstream licenses, names and third-party data intact.
 
-| Obszar | Gdzie zacząć | Jak sprawdzić |
+Start a focused branch from the latest `main` and submit a pull request. For a bug fix, include a case that fails on the previous version.
+
+| Area | Start here | Verification |
 | --- | --- | --- |
-| Aplikacja na Linuksa | `desktop/src/main.rs`, `desktop/qt.cpp` | [Testy aplikacji](docs/TESTING.md) |
-| Interfejs i dostępność | `desktop/*.hpp`, `desktop/tests/` | Okno szerokie i wąskie, klawiatura i odczyt stanu po akcji |
-| Vela Engine | `engine/servo.patch`, `engine/overlay/` | [Budowa i testy na przypiętej wersji Servo](engine/README.md) |
+| Linux browser | `desktop/src/main.rs`, `desktop/qt.cpp` | [Desktop tests](docs/TESTING.md) |
+| UI and accessibility | `desktop/*.hpp`, `desktop/tests/` | Check wide and narrow windows, keyboard focus and the resulting state after each action. |
+| Vela Engine | `engine/servo.patch`, `engine/overlay/` | [Build and test against the pinned Servo revision](engine/README.md) |
 
-## Przed otwarciem PR
+## Before opening a pull request
 
-1. Sprawdź `git diff --check` i przejrzyj wszystkie dodawane pliki. Nie dołączaj profili, prywatnych URL-i, lokalnych ścieżek, danych logowania ani katalogów kompilacji.
-2. W `desktop/` uruchom `cargo fmt --check`, `cargo test --locked` i `cargo build --release --locked`. Przy zmianie interfejsu uruchom właściwy test w izolacji. Przy zmianie silnika sprawdź próbę pozytywną i negatywną na jego binarce.
-3. W opisie podaj zmianę widoczną dla użytkownika, wykonane próby i to, czego nie sprawdzono. Używaj wyłącznie danych testowych. Zgłoszenia poufne: [SECURITY.md](SECURITY.md).
+1. Review `git status`, `git diff --check` and the staged diff. Exclude local paths, private URLs, browser profiles, credentials and build directories.
+2. In `desktop/`, run `cargo fmt --check`, `cargo test --locked` and `cargo build --release --locked`. For UI changes, run the relevant isolated GUI test. For engine changes, run both positive and negative checks against the engine binary.
+3. Describe the user-visible change, what you tested and what remains unverified. Use synthetic data. Report sensitive problems according to [SECURITY.md](SECURITY.md).
 
-## Scalenie
+## Merging
 
-Przejrzyj różnice względem `main`. Przed scaleniem sprawdź, czy CI zakończyło się powodzeniem dla aktualnego commita PR i czy nie ma otwartych uwag wymagających poprawy. Po zmianie kodu ponów weryfikację. Nie obchodź wymaganych kontroli. Po scaleniu sprawdź wynikowy commit na `main`.
+Review the diff against `main`. Check that CI passed for the latest PR commit and resolve outstanding review requests. Repeat verification after code changes. Do not bypass required checks. After merging, verify the resulting commit on `main`.

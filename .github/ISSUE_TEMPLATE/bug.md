@@ -1,15 +1,17 @@
 ---
-name: Błąd w Veli
-about: Opisz powtarzalny problem na danych testowych.
+name: Bug report
+about: Report a reproducible problem with Vela using test data.
 title: ""
 ---
 
-Nie publikuj danych profilu ani informacji o podatnościach. Zobacz SECURITY.md.
+Do not include profile data or vulnerability details. See SECURITY.md for sensitive reports.
 
-**Wersja** (`vela --version`), system i środowisko graficzne:
+**Component:** Desktop or Vela Engine
 
-**Kroki odtworzenia na czystym profilu:**
+**Version:** Include `vela --version` or the engine revision, OS and desktop environment.
 
-**Wynik oczekiwany:**
+**Steps to reproduce with a clean profile:**
 
-**Wynik rzeczywisty:**
+**Expected behavior:**
+
+**Actual behavior:**

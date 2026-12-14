@@ -1,5 +1,11 @@
-# Bezpieczne testy
+# Security
 
-Beta nie zastępuje regularnie aktualizowanej przeglądarki do bankowości i wrażliwych kont. Aktualizuj Qt WebEngine z systemem. Nie uruchamiaj Veli jako root i nie wyłączaj piaskownicy. Do testów używaj osobnego profilu systemowego.
+## Testing the beta
 
-Do zwykłego zgłoszenia dołącz wersję Veli, system, wersję Qt, krótki przykład z danymi testowymi, oczekiwany i faktyczny wynik. Nie załączaj historii, profilu, cookies, tokenów ani prywatnych adresów. Jeśli problem ujawnia dane, nie publikuj szczegółów w Issues. Użyj prywatnego kanału GitHub Security, jeśli jest dostępny, albo poproś o prywatny kontakt bez ujawniania szczegółów.
+Use a separate operating system account for tests. Keep Qt WebEngine up to date through your distribution. Do not run Vela as root or disable its sandbox. Use a regularly updated stable browser for banking and sensitive accounts.
+
+## Reporting a problem
+
+For ordinary bugs, include the Vela version, operating system, Qt version, steps using synthetic data, expected behavior and actual result. Remove personal URLs, cookies, tokens, browsing history and profile data from reports and screenshots.
+
+If a bug could expose data, do not post the details in a public issue. Use GitHub's private vulnerability reporting option if available. Otherwise, request a private contact channel without disclosing the vulnerability.
