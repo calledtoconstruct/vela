@@ -15,7 +15,7 @@ These are development priorities, not release dates. Desktop and mobile work run
 
 | Work | Current state | Next checkpoint |
 | --- | --- | --- |
-| Vela Engine | Standalone Servo fork with HTTP and rendering tests | Open a real page in an experimental Vela tab and verify which engine handled it. |
+| Vela Engine | [Experimental tab](engine/README.md#live-tab) for trusted local pages with click navigation and manual restart | Scroll a long page and enter text into a form without switching renderers. |
 | Mobile | Android ARM64 toolchain checks and narrow desktop rendering tests | Build an APK and exercise navigation, text input and tab switching on a device. |
 | Desktop reliability | Automated builds and local GUI tests | Reproduce restore, navigation and extension behavior on a clean installation with a published compatibility matrix. |
 

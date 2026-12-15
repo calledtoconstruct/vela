@@ -41,6 +41,8 @@ from display_guard import require_isolated_display
 require_isolated_display()
 
 import os
+import signal
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -259,6 +261,26 @@ with ThreadingHTTPServer(('127.0.0.2', 0), Pages) as server, tempfile.TemporaryD
                 find(title, TAB_ROLE)
                 assert helper_pids() == renderer, 'renderer restarted during ' + action
             print('PASS navigation, live title, history and reload', flush=True)
+            # Only stop the direct helper child of this test instance.
+            pid, = renderer
+            assert proc is not None
+            before = list(hits)
+            with os.fdopen(os.pidfd_open(pid), 'rb', buffering=0) as child:
+                children = Path(f'/proc/{proc.pid}/task/{proc.pid}/children').read_text().split()
+                if str(pid) not in children or not os.path.samefile(f'/proc/{pid}/exe', helper):
+                    raise RuntimeError('Refusing to stop a process outside the test browser')
+                signal.pidfd_send_signal(child.fileno(), signal.SIGKILL)
+            find_error()
+            time.sleep(.8)
+            assert hits == before and not helper_pids() and proc.poll() is None
+            x, y, w, h = extents(find('Restart Vela Engine', timeout=5))
+            click(x + w // 2, y + h // 2)
+            find('Engine beta', TAB_ROLE)
+            gone('Vela Engine error')
+            wait_pixel(cx, cy, lambda c: c[1] > 120 and max(c[0], c[2]) < 90)
+            assert hits == before + ['/b'], hits
+            assert len(helper_pids()) == 1 and pid not in helper_pids()
+            print('PASS explicit restart at the last URL without automatic fallback', flush=True)
             run(['wtype', '-s', '300', '-M', 'ctrl', '-s', '80', '-k', 'w', '-m', 'ctrl', '-s', '100'])
             gone('Engine beta', TAB_ROLE)
             deadline = time.monotonic() + 15

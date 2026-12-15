@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- If the experimental renderer stops, choose **Restart Vela Engine** to reload the local URL in the same tab. The browser does not retry automatically or switch to Qt. Unsaved page state is lost.
+
 - Added an experimental [Omarchy-A touch layout](README.md#omarchy-a-touch-layout) with bottom navigation and a full-width address field on narrow screens. Fixed Back remaining disabled after navigation. ([#5](https://github.com/forgoneops/vela/pull/5))
 - Added an opt-in [Vela Engine tab](engine/README.md#live-tab) for trusted local test pages on Linux. It supports clicks, back, forward and reload. Regular tabs still use Qt WebEngine. ([#4](https://github.com/forgoneops/vela/pull/4))
 

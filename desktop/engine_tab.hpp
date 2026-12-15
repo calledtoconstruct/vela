@@ -176,6 +176,7 @@ class EngineTab final : public QWidget {
   QLabel *titleLabel_ = nullptr;
   QLabel *urlLabel_ = nullptr;
   QLabel *errorBanner_ = nullptr;
+  QPushButton *restartButton_ = nullptr;
   QPushButton *backButton_ = nullptr;
   QPushButton *forwardButton_ = nullptr;
   QPushButton *reloadButton_ = nullptr;
@@ -482,6 +483,29 @@ public:
         "1px solid #7a3535;padding:8px 12px;font:13px 'Adwaita Sans'}");
     errorBanner_->hide();
     root->addWidget(errorBanner_);
+    restartButton_ = new QPushButton("Restart Vela Engine", this);
+    restartButton_->setMinimumHeight(44);
+    restartButton_->hide();
+    root->addWidget(restartButton_);
+    QObject::connect(restartButton_, &QPushButton::clicked, this, [this] {
+      if (closing_ || !proc_ || proc_->state() != QProcess::NotRunning)
+        return;
+      QUrl target;
+      if (!isLoopbackUrl(currentUrl_, &target)) {
+        showError("Cannot restart: the page must have a local URL.");
+        return;
+      }
+      restartButton_->hide();
+      initialUrl_ = target;
+      stdoutBuf_.clear();
+      currentTitle_.clear();
+      errorMessage_.clear();
+      lastSentWidth_ = kInitialViewportWidth;
+      lastSentHeight_ = kInitialViewportHeight;
+      canvas_->setLogicalViewport(lastSentWidth_, lastSentHeight_);
+      notifyStateChanged();
+      proc_->start();
+    });
 
     canvas_ = new EngineCanvas(this);
     canvas_->onClick = [this](int x, int y) {
@@ -555,6 +579,10 @@ public:
           if (closing_)
             return;
           processActive_ = false;
+          loadSent_ = false;
+          resizeTimer_->stop();
+          canvas_->clearFrame();
+          restartButton_->show();
           showError(
               QString("Vela Engine process %1 (code %2)")
                   .arg(exitStatus == QProcess::CrashExit ? "crashed" : "exited")
