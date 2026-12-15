@@ -17,7 +17,7 @@ The engine runs in a standalone shell and an opt-in desktop tab for trusted loca
 
 The [live tab](README.md#live-tab) supports clicks, back, forward, reload and close. A renderer failure shows an error and offers a manual restart without falling back to Qt.
 
-Next, verify scrolling and keyboard input against a long local page with a form. Check the visible scroll position, input focus and submitted values in the same renderer process.
+The Wayland test checks scrolling in both directions, editing a Unicode value and submitting it to a local server in the same renderer process. Next, distinguish a tap from a drag and verify that scrolling across a link does not activate it.
 
 ### Android ARM64
 
