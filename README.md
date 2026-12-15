@@ -23,6 +23,12 @@ Tested in isolated x86_64 Wayland windows, not on ARM64 hardware. This is a Linu
 
 ## Build the beta
 
+### Fast scrolling
+
+If blank rectangles flash while scrolling quickly in regular tabs, close Vela and run `VELA_SCROLL_GUARD=1 ./target/release/vela` from `desktop/` after rebuilding. This opt-in workaround limits unusually large vertical wheel deltas. It trades distance per gesture for more time to draw new tiles. It does not change GPU settings or the experimental renderer. Restart without the variable to restore normal scrolling. See the [stress test](docs/TESTING.md#long-page-scrolling).
+
+### Dependencies
+
 Tested on Linux x86_64 with Wayland and Qt WebEngine 6.140.0. Use a current Rust toolchain with Cargo, a C++20 compiler, pkg-config, libsecret, Qt 6 WebEngine Widgets and WebP support. On Arch Linux the relevant packages are `git`, `rust`, `base-devel`, `libsecret`, `qt6-webengine` and `qt6-imageformats`.
 
 ```sh

@@ -524,6 +524,37 @@ public:
     return false;
   }
 };
+// Optional workaround for blank Chromium tiles during large wheel jumps.
+// Limit the distance per event, not the event rate. Never queue a delayed tail.
+class ScrollGuard final : public QObject {
+public:
+  using QObject::QObject;
+  bool eventFilter(QObject *target, QEvent *event) override {
+    if (event->type() != QEvent::Wheel)
+      return false;
+    auto *wheel = static_cast<QWheelEvent *>(event);
+    if (wheel->modifiers() || wheel->pixelDelta().x() || wheel->angleDelta().x())
+      return false;
+    const int pixels = qBound(-36, wheel->pixelDelta().y(), 36);
+    const int angle = qBound(-360, wheel->angleDelta().y(), 360);
+    if (pixels == wheel->pixelDelta().y() && angle == wheel->angleDelta().y())
+      return false;
+    auto *widget = qobject_cast<QWidget *>(target);
+    while (widget && !qobject_cast<QWebEngineView *>(widget))
+      widget = widget->parentWidget();
+    if (!widget)
+      return false;
+    QWheelEvent limited(wheel->position(), wheel->globalPosition(), {0, pixels},
+                        {0, angle}, wheel->buttons(), wheel->modifiers(),
+                        wheel->phase(), wheel->inverted(), wheel->source(),
+                        wheel->pointingDevice());
+    limited.setTimestamp(wheel->timestamp());
+    QCoreApplication::sendEvent(target, &limited);
+    event->accept();
+    return true;
+  }
+};
+
 extern "C" int ui(bool priv, bool smoke) {
   testMode = smoke;
   touchMode = qEnvironmentVariableIntValue("VELA_OMARCHY_A") == 1;
@@ -531,6 +562,8 @@ extern "C" int ui(bool priv, bool smoke) {
   char name[] = "vela";
   char *argv[] = {name, nullptr};
   QApplication app(argc, argv);
+  if (qEnvironmentVariableIntValue("VELA_SCROLL_GUARD") == 1)
+    app.installEventFilter(new ScrollGuard(&app));
   app.setApplicationName("Vela");
   load_fonts();
   app.setDesktopFileName("vela");
