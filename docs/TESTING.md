@@ -19,6 +19,8 @@ done
 
 ## What to check
 
+Run `/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/release_touch.py "$PWD/target/release/vela"` from `desktop/` to compare desktop and touch layouts. The test resizes the window to simulate reduced space, navigates between two local pages, goes back and opens a tab. It does not emulate a physical touchscreen or launch a virtual keyboard.
+
 - **Isolation:** Confirm `HEADLESS-1`, a successful exit code and the expected assertions. Opening a window alone does not count as a pass.
 - **New tab:** The test uses a loopback server. Clearing the input and pressing Escape must not send requests. Submitting the test address must load `/read`.
 - **Network:** Check Global Privacy Control, pausing filters and the start of a TLS handshake after restart. The handshake alone does not prove DNS resolution.

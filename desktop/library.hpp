@@ -218,7 +218,7 @@ static void alignPanes() {
           : 0;
   if (marksBar && marksBar->isVisible())
     space += marksBar->height();
-  splitNav->setFixedHeight(navBar->height() + space);
+  splitNav->setFixedHeight((touchMode ? 0 : navBar->height()) + space);
   splitNav->layout()->setContentsMargins(5, 7, 5, 7 + space);
 }
 class PaneWatch : public QObject {

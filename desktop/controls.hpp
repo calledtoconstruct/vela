@@ -168,9 +168,14 @@ static void selectEngine() {
   auto esc = new QShortcut(QKeySequence(Qt::Key_Escape), panel);
   QObject::connect(esc, &QShortcut::activated, panel, &QWidget::close);
   panel->adjustSize();
-  auto corner = selector->mapTo(win, QPoint(0, selector->height() + 4));
-  panel->move(qBound(0, corner.x(), qMax(0, win->width() - panel->width() - 5)),
-              corner.y());
+  const int x =
+      qBound(0, selector->mapTo(win, QPoint(0, 0)).x(),
+             qMax(0, win->width() - panel->width() - 5));
+  const int y = touchMode
+                    ? qMax(0, selector->mapTo(win, QPoint(0, 0)).y() -
+                                  panel->height() - 4)
+                    : selector->mapTo(win, QPoint(0, selector->height() + 4)).y();
+  panel->move(x, y);
   panel->raise();
   panel->show();
   if (current)

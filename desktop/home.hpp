@@ -26,7 +26,9 @@ static void frost(QPainter &p, QWidget *w) {
 }
 extern "C" const unsigned char *coast_bytes(size_t *);
 class Coast : public QWidget {
-  bool stacked() const { return width() < 800 && height() >= 490; }
+  bool stacked() const {
+    return width() < 800 && (height() >= 490 || (touchMode && width() < 600));
+  }
 
 public:
   void paintEvent(QPaintEvent *) override {
@@ -142,6 +144,10 @@ public:
       return;
     auto words = QStringList{"Tabs",      "Bookmarks", "History",
                              "Workspace", "Settings",  "Reopen tab"};
+    if (touchMode && width() < 90) {
+      words[1] = "Saved";
+      words[3] = "Space";
+    }
     auto text = words.value(glyph);
     p.drawText(rect().adjusted(1, 32, -1, -5), Qt::AlignCenter,
                p.fontMetrics().elidedText(text, Qt::ElideRight, width() - 5));

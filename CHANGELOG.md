@@ -2,12 +2,12 @@
 
 ## Unreleased
 
-- Added an opt-in [Vela Engine tab](engine/README.md#live-tab) for trusted local test pages on Linux. It supports clicks, back, forward and reload. Regular tabs still use Qt WebEngine.
+- Added an experimental [Omarchy-A touch layout](README.md#omarchy-a-touch-layout) with bottom navigation and a full-width address field on narrow screens. Fixed Back remaining disabled after navigation. ([#5](https://github.com/forgoneops/vela/pull/5))
+- Added an opt-in [Vela Engine tab](engine/README.md#live-tab) for trusted local test pages on Linux. It supports clicks, back, forward and reload. Regular tabs still use Qt WebEngine. ([#4](https://github.com/forgoneops/vela/pull/4))
 
-- Updated the new tab page with a full-color lighthouse, a sunset skyline and blue reflections on the water.
-
-- Added `vela --help` and `vela -h`. Both work without a display or a user profile.
-- Added separate [browser](ROADMAP.md) and [engine](engine/ROADMAP.md) roadmaps and English contributor documentation.
+- Updated the new tab page with a full-color lighthouse, a sunset skyline and blue reflections on the water. ([#3](https://github.com/forgoneops/vela/pull/3))
+- Added `vela --help` and `vela -h`. Both work without a display or a user profile. ([#1](https://github.com/forgoneops/vela/pull/1))
+- Added separate [browser](ROADMAP.md) and [engine](engine/ROADMAP.md) roadmaps and English contributor documentation. ([#2](https://github.com/forgoneops/vela/pull/2))
 
 ## 0.1.0-beta.1
 
