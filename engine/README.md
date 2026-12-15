@@ -4,6 +4,8 @@ Vela Engine is an experimental browser engine based on [Servo at `de9da00dea`](h
 
 ## Live tab
 
+If the renderer exits unexpectedly, the tab clears the last frame and displays an error. **Restart Vela Engine** starts a fresh process and requests the local URL again. It does not restore form values, JavaScript state or navigation history. Close the tab instead if you do not want to repeat the request.
+
 After following the Linux build instructions below, run `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo build --locked -p servoshell --bin vela-tab -j3` in the patched Servo checkout. Build Vela Desktop from the same Vela revision. From `desktop/`, point the helper at a trusted local test page you already serve:
 
 ```sh

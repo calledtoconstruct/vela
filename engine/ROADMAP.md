@@ -2,7 +2,7 @@
 
 [Build and test](README.md) · [Browser roadmap](../ROADMAP.md)
 
-The current milestone is a standalone engine. The desktop beta will continue to use Qt WebEngine while the experimental path is being validated. These milestones describe acceptance criteria, not release dates.
+The engine runs in a standalone shell and an opt-in desktop tab for trusted local pages. Regular tabs still use Qt WebEngine. These milestones describe acceptance criteria, not release dates.
 
 ## Working in the standalone shell
 
@@ -15,7 +15,9 @@ The current milestone is a standalone engine. The desktop beta will continue to 
 
 ### Experimental desktop tab
 
-Open a local test page in a Vela tab backed by Vela Engine. Verify the renderer identity, URL, title, back, forward, reload and close behavior. Show a visible failure if the engine stops. A silent fallback to Qt does not count as a pass.
+The [live tab](README.md#live-tab) supports clicks, back, forward, reload and close. A renderer failure shows an error and offers a manual restart without falling back to Qt.
+
+Next, verify scrolling and keyboard input against a long local page with a form. Check the visible scroll position, input focus and submitted values in the same renderer process.
 
 ### Android ARM64
 
