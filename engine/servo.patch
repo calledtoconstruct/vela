@@ -308,3 +308,17 @@ index 4367e20cb..f14a22ba3 100644
  }
  
  /// A request [destination](https://fetch.spec.whatwg.org/#concept-request-destination)
+diff --git a/ports/servoshell/Cargo.toml b/ports/servoshell/Cargo.toml
+index 1ab465b05..891594e73 100644
+--- a/ports/servoshell/Cargo.toml
++++ b/ports/servoshell/Cargo.toml
+@@ -21,4 +21,9 @@ name = "servoshell"
+ bench = false
+ 
++[[bin]]
++name = "vela-tab"
++path = "vela_tab/main.rs"
++bench = false
++
+ [lints]
+ workspace = true
