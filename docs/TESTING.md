@@ -17,6 +17,21 @@ done
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/release_bar.py "$PWD/target/release/vela" "$PWD/../port/empty-" empty
 ```
 
+## Long-page scrolling
+
+Build the virtual pointer as in the [engine guide](../engine/README.md#what-changes-in-the-engine). From `desktop/`, use the same release binary and 1280 × 800 isolated display for each run:
+
+```sh
+scroll_test() {
+  /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/release_scroll.py "$PWD/target/release/vela" "$out/seat" "$@"
+}
+scroll_test --evidence "$out/normal.png"
+scroll_test --guard --evidence "$out/guard.png"
+scroll_test --engine "$VELA_ENGINE_BIN" --evidence "$out/engine.png"
+```
+
+The test sends 480 large wheel events over a local page of 6,000 colored bands. It checks stripe order and continuity during motion and after settling. An invalid sample fails the run and saves the first affected frame if requested. The unguarded comparison can fail on slower systems. Distinct band positions are a movement check, not FPS. The guard reduces distance, so this is not an equal-speed benchmark. A pass cannot exclude artifacts on other hardware or between samples.
+
 ## What to check
 
 Run `/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/release_touch.py "$PWD/target/release/vela"` from `desktop/` to compare desktop and touch layouts. The test resizes the window to simulate reduced space, navigates between two local pages, goes back and opens a tab. It does not emulate a physical touchscreen or launch a virtual keyboard.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added an optional [scroll guard](README.md#fast-scrolling) for blank tiles during fast vertical scrolling in regular tabs. Large wheel jumps cover less distance. Added a long-page visual stress test for both renderers.
+
 - Scroll trusted local pages with the mouse wheel in the experimental Vela Engine tab. Click a text field to type, edit and submit a form with Enter.
 
 - If the experimental renderer stops, choose **Restart Vela Engine** to reload the local URL in the same tab. The browser does not retry automatically or switch to Qt. Unsaved page state is lost.
