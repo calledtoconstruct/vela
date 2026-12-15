@@ -20,10 +20,21 @@ int main(int argc, char **argv){
    if(wl_display_roundtrip(d)<0)return 5;
    puts("ready");fflush(stdout);
    unsigned y;
-   while(scanf("%u%u", &x, &y)==2) {
+   char line[80];
+   while(fgets(line, sizeof line, stdin)) {
+     int steps = 0;
+     if(sscanf(line, "%u%u%d", &x, &y, &steps)<2 || steps < -32 || steps > 32)return 6;
      zwlr_virtual_pointer_v1_motion_absolute(p,++t,x,y,1280,800);
      zwlr_virtual_pointer_v1_frame(p);
      if(wl_display_roundtrip(d)<0)return 5;
+     if(steps) {
+       zwlr_virtual_pointer_v1_axis_source(p, WL_POINTER_AXIS_SOURCE_WHEEL);
+       zwlr_virtual_pointer_v1_axis_discrete(p,++t,WL_POINTER_AXIS_VERTICAL_SCROLL,
+                                            wl_fixed_from_int(10*steps),steps);
+       zwlr_virtual_pointer_v1_frame(p);
+       if(wl_display_roundtrip(d)<0)return 5;
+       puts("scrolled");fflush(stdout);continue;
+     }
      for(int down=1;down>=0;--down) {
        zwlr_virtual_pointer_v1_button(p,++t,0x110,down);
        zwlr_virtual_pointer_v1_frame(p);

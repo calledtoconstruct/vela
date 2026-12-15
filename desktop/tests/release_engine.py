@@ -190,9 +190,17 @@ class Pages(BaseHTTPRequestHandler):
             return
         hits.append(self.path)
         self.send_response(200)
-        self.send_header('Content-Type', 'text/html')
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
         self.end_headers()
-        if self.path == '/a':
+        if self.path == '/form':
+            self.wfile.write(b'''<!doctype html><title>Form</title>
+                <style>body{margin:0}section,form{height:100vh;background:#f00}
+                form{display:grid;place-items:center;background:#00f}
+                input{width:60vw;height:60px}</style>
+                <section>Scroll down</section><form action="/sent"><input name="q"></form>''')
+        elif self.path.startswith('/sent?'):
+            self.wfile.write(b'<title>Submitted</title><body style="background:green">Done')
+        elif self.path == '/a':
             # Whole page is red; any click turns it blue. The fixed 160x50
             # link at the top-left corner navigates to /b.
             self.wfile.write(b'<title>Engine alpha</title>'
@@ -313,6 +321,29 @@ with ThreadingHTTPServer(('127.0.0.2', 0), Pages) as server, tempfile.TemporaryD
         finally:
             stop()
 
+        launch({'VELA_ENGINE_BIN': helper, 'VELA_ENGINE_TAB': base + '/form'})
+        try:
+            find('Form', TAB_ROLE)
+            pid, = helper_pids()
+            x, y, w, h = extents(find(VIEW_NAME))
+            cx, cy = x + w // 2, y + h // 2
+            sample = (cx, y + h // 4)
+            wait_pixel(*sample, lambda c: c[0] > 200 and c[2] < 60)
+            for steps, channel in [(24, 2), (-24, 0), (24, 2)]:
+                for _ in range(3):
+                    print(cx, cy, steps, file=pointer.stdin, flush=True)
+                    assert pointer.stdout.readline().strip() == 'scrolled'
+                    time.sleep(.15)
+                wait_pixel(*sample, lambda c: c[channel] > 200 and c[2-channel] < 60, timeout=6)
+            print('PASS wheel down, up and down', flush=True)
+            click(cx, cy)
+            run(['wtype', '-s', '300', 'velx', '-k', 'BackSpace', 'a café', '-s', '100', '-k', 'Return', '-s', '150'])
+            find('Submitted', TAB_ROLE, timeout=8)
+            assert hits[len(before):] == ['/form', '/sent?q=vela+caf%C3%A9'], hits
+            assert helper_pids() == [pid]
+            print('PASS form text, Backspace and Enter in the same renderer', flush=True)
+        finally:
+            stop()
         print('PASS live engine tab: render, click, navigation, close, error, opt-in', flush=True)
     finally:
         pointer.stdin.close()

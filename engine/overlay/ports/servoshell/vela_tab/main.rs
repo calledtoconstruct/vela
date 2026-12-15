@@ -16,23 +16,24 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use crossbeam_channel::{Receiver, unbounded};
+use crossbeam_channel::{Receiver, bounded};
 use dpi::PhysicalSize;
 use euclid::Scale;
 use image::{DynamicImage, ImageFormat, RgbaImage};
 use servo::{
-    AllowOrDenyRequest, ConsoleLogLevel, CreateNewWebViewRequest, DeviceIntPoint, DeviceIntRect,
-    DeviceIntSize, DevicePoint, EventLoopWaker, InputEvent, LoadStatus, MouseButton,
-    MouseButtonAction, MouseButtonEvent, MouseMoveEvent, NavigationRequest, Opts,
-    PermissionRequest, Preferences, RenderingContext, ScreenGeometry, ServoBuilder, ServoDelegate,
-    ServoError, SoftwareRenderingContext, WebResourceLoad, WebResourceResponse, WebView,
-    WebViewBuilder, WebViewDelegate, WebViewPoint,
+    AllowOrDenyRequest, Code, ConsoleLogLevel, CreateNewWebViewRequest, DeviceIntPoint,
+    DeviceIntRect, DeviceIntSize, DevicePoint, EventLoopWaker, InputEvent, Key, KeyState,
+    KeyboardEvent, LoadStatus, Location, Modifiers, MouseButton, MouseButtonAction,
+    MouseButtonEvent, MouseMoveEvent, NamedKey, NavigationRequest, Opts, PermissionRequest,
+    Preferences, RenderingContext, ScreenGeometry, ServoBuilder, ServoDelegate, ServoError,
+    SoftwareRenderingContext, WebResourceLoad, WebResourceResponse, WebView, WebViewBuilder,
+    WebViewDelegate, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
 };
 use url::Url;
 
 use crate::protocol::{
-    DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH, HostCommand, ProtocolWriter, encode_base64,
-    is_loopback_url, parse_command_line, parse_loopback_url,
+    DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH, HostCommand, KeyInput, ProtocolWriter,
+    encode_base64, is_loopback_url, parse_command_line, parse_loopback_url,
 };
 
 const EVENT_LOOP_WAIT_MS: u64 = 10;
@@ -243,7 +244,7 @@ impl WebViewDelegate for VelaTabState {
 }
 
 fn spawn_stdin_reader(waker: HeadlessWaker) -> Receiver<StdinMessage> {
-    let (sender, receiver) = unbounded();
+    let (sender, receiver) = bounded(256);
     let _ = thread::Builder::new()
         .name("vela-tab-stdin".to_owned())
         .spawn(move || {
@@ -290,6 +291,75 @@ fn spawn_stdin_reader(waker: HeadlessWaker) -> Receiver<StdinMessage> {
             }
         });
     receiver
+}
+
+fn code_for_char(ch: char) -> Code {
+    match ch {
+        'a' | 'A' => Code::KeyA,
+        'b' | 'B' => Code::KeyB,
+        'c' | 'C' => Code::KeyC,
+        'd' | 'D' => Code::KeyD,
+        'e' | 'E' => Code::KeyE,
+        'f' | 'F' => Code::KeyF,
+        'g' | 'G' => Code::KeyG,
+        'h' | 'H' => Code::KeyH,
+        'i' | 'I' => Code::KeyI,
+        'j' | 'J' => Code::KeyJ,
+        'k' | 'K' => Code::KeyK,
+        'l' | 'L' => Code::KeyL,
+        'm' | 'M' => Code::KeyM,
+        'n' | 'N' => Code::KeyN,
+        'o' | 'O' => Code::KeyO,
+        'p' | 'P' => Code::KeyP,
+        'q' | 'Q' => Code::KeyQ,
+        'r' | 'R' => Code::KeyR,
+        's' | 'S' => Code::KeyS,
+        't' | 'T' => Code::KeyT,
+        'u' | 'U' => Code::KeyU,
+        'v' | 'V' => Code::KeyV,
+        'w' | 'W' => Code::KeyW,
+        'x' | 'X' => Code::KeyX,
+        'y' | 'Y' => Code::KeyY,
+        'z' | 'Z' => Code::KeyZ,
+        '0' | ')' => Code::Digit0,
+        '1' | '!' => Code::Digit1,
+        '2' | '@' => Code::Digit2,
+        '3' | '#' => Code::Digit3,
+        '4' | '$' => Code::Digit4,
+        '5' | '%' => Code::Digit5,
+        '6' | '^' => Code::Digit6,
+        '7' | '&' => Code::Digit7,
+        '8' | '*' => Code::Digit8,
+        '9' | '(' => Code::Digit9,
+        ' ' => Code::Space,
+        '-' | '_' => Code::Minus,
+        '=' | '+' => Code::Equal,
+        '[' | '{' => Code::BracketLeft,
+        ']' | '}' => Code::BracketRight,
+        '\\' | '|' => Code::Backslash,
+        ';' | ':' => Code::Semicolon,
+        '\'' | '"' => Code::Quote,
+        '`' | '~' => Code::Backquote,
+        ',' | '<' => Code::Comma,
+        '.' | '>' => Code::Period,
+        '/' | '?' => Code::Slash,
+        _ => Code::Unidentified,
+    }
+}
+
+fn key_input_to_servo(key: KeyInput) -> (Key, Code) {
+    match key {
+        KeyInput::Character(ch) => (Key::Character(ch.to_string()), code_for_char(ch)),
+        KeyInput::Enter => (Key::Named(NamedKey::Enter), Code::Enter),
+        KeyInput::Backspace => (Key::Named(NamedKey::Backspace), Code::Backspace),
+        KeyInput::Delete => (Key::Named(NamedKey::Delete), Code::Delete),
+        KeyInput::ArrowLeft => (Key::Named(NamedKey::ArrowLeft), Code::ArrowLeft),
+        KeyInput::ArrowRight => (Key::Named(NamedKey::ArrowRight), Code::ArrowRight),
+        KeyInput::ArrowUp => (Key::Named(NamedKey::ArrowUp), Code::ArrowUp),
+        KeyInput::ArrowDown => (Key::Named(NamedKey::ArrowDown), Code::ArrowDown),
+        KeyInput::Home => (Key::Named(NamedKey::Home), Code::Home),
+        KeyInput::End => (Key::Named(NamedKey::End), Code::End),
+    }
 }
 
 fn encode_png_base64(image: RgbaImage) -> Result<String, String> {
@@ -379,7 +449,8 @@ fn main() {
     let mut webview: Option<WebView> = None;
 
     'main_loop: loop {
-        while let Ok(msg) = stdin_rx.try_recv() {
+        // Keep pumping Servo even during a continuous stream of input.
+        for msg in stdin_rx.try_iter().take(64) {
             match msg {
                 StdinMessage::Error(message) => {
                     writer.emit_error(&message);
@@ -467,6 +538,60 @@ fn main() {
                             ));
                         } else {
                             writer.emit_error("cannot click before loading a page");
+                        }
+                    },
+                    HostCommand::Wheel { x, y, dx, dy } => {
+                        if let Some(active) = webview.as_ref() {
+                            // Protocol uses DOM WheelEvent pixel deltas (+y scrolls down, +x scrolls right),
+                            // whereas Servo's WheelDelta uses +y for scrolling up and +x for scrolling left.
+                            let delta = WheelDelta {
+                                x: -dx,
+                                y: -dy,
+                                z: 0.0,
+                                mode: WheelMode::DeltaPixel,
+                            };
+                            let point = WebViewPoint::Device(DevicePoint::new(x, y));
+                            active.notify_input_event(InputEvent::Wheel(WheelEvent::new(
+                                delta,
+                                point,
+                                Modifiers::empty(),
+                            )));
+                        } else {
+                            writer.emit_error("cannot scroll before loading a page");
+                        }
+                    },
+                    HostCommand::Key { key, shift } => {
+                        if let Some(active) = webview.as_ref() {
+                            let (logical_key, code) = key_input_to_servo(key);
+                            let modifiers = if shift {
+                                Modifiers::SHIFT
+                            } else {
+                                Modifiers::empty()
+                            };
+                            active.notify_input_event(InputEvent::Keyboard(
+                                KeyboardEvent::new_without_event(
+                                    KeyState::Down,
+                                    logical_key.clone(),
+                                    code,
+                                    Location::Standard,
+                                    modifiers,
+                                    false,
+                                    false,
+                                ),
+                            ));
+                            active.notify_input_event(InputEvent::Keyboard(
+                                KeyboardEvent::new_without_event(
+                                    KeyState::Up,
+                                    logical_key,
+                                    code,
+                                    Location::Standard,
+                                    modifiers,
+                                    false,
+                                    false,
+                                ),
+                            ));
+                        } else {
+                            writer.emit_error("cannot send key before loading a page");
                         }
                     },
                 },

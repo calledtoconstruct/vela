@@ -3,6 +3,7 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
@@ -11,6 +12,7 @@
 #include <QRegularExpression>
 #include <QResizeEvent>
 #include <QTimer>
+#include <QWheelEvent>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -24,6 +26,10 @@ static constexpr int kMaxViewportDim = 4096;
 static constexpr qsizetype kMaxLineBytes = 16 * 1024 * 1024;
 static constexpr qsizetype kMaxBase64Bytes = 16 * 1024 * 1024;
 static constexpr qsizetype kMaxStderrChunk = 4096;
+static constexpr qint64 kMaxPendingWriteBytes = 16 * 1024;
+static constexpr int kWheelCoalesceMs = 16;
+static constexpr int kMaxWheelDelta = 4096;
+static constexpr double kWheelPixelsPerNotch = 100.0;
 
 static bool isLoopbackHost(const QString &host) {
   const QString h = host.trimmed().toLower();
@@ -90,8 +96,69 @@ class EngineCanvas final : public QWidget {
                  fitted.height());
   }
 
+  bool mapToViewport(const QPointF &pos, int &px, int &py) const {
+    const QRect target = targetRect();
+    const QSize ref = referenceSize();
+    if (!target.isValid() || target.width() <= 0 || target.height() <= 0 ||
+        ref.width() <= 0 || ref.height() <= 0)
+      return false;
+    if (!QRectF(target).contains(pos))
+      return false;
+    const double rx = (pos.x() - target.x()) / double(target.width());
+    const double ry = (pos.y() - target.y()) / double(target.height());
+    px = qBound(0, int(std::lround(rx * ref.width())), qMax(0, ref.width() - 1));
+    py = qBound(0, int(std::lround(ry * ref.height())),
+                qMax(0, ref.height() - 1));
+    return true;
+  }
+
+  static bool isSinglePrintableScalar(const QString &text) {
+    if (text.size() == 1) {
+      const QChar c = text.at(0);
+      return !c.isSurrogate() && QChar::isPrint(c.unicode());
+    }
+    if (text.size() == 2 && text.at(0).isHighSurrogate() &&
+        text.at(1).isLowSurrogate()) {
+      const char32_t cp = QChar::surrogateToUcs4(text.at(0), text.at(1));
+      return QChar::isPrint(cp);
+    }
+    return false;
+  }
+
+  static QString mapKeyEvent(const QKeyEvent *e) {
+    switch (e->key()) {
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+      return QStringLiteral("Enter");
+    case Qt::Key_Backspace:
+      return QStringLiteral("Backspace");
+    case Qt::Key_Delete:
+      return QStringLiteral("Delete");
+    case Qt::Key_Left:
+      return QStringLiteral("ArrowLeft");
+    case Qt::Key_Right:
+      return QStringLiteral("ArrowRight");
+    case Qt::Key_Up:
+      return QStringLiteral("ArrowUp");
+    case Qt::Key_Down:
+      return QStringLiteral("ArrowDown");
+    case Qt::Key_Home:
+      return QStringLiteral("Home");
+    case Qt::Key_End:
+      return QStringLiteral("End");
+    default:
+      break;
+    }
+    const QString text = e->text();
+    if (isSinglePrintableScalar(text))
+      return text;
+    return {};
+  }
+
 public:
   std::function<void(int, int)> onClick;
+  std::function<void(int, int, int, int)> onWheel;
+  std::function<void(const QString &, bool)> onKey;
   std::function<void(int, int)> onResize;
 
   explicit EngineCanvas(QWidget *parent = nullptr) : QWidget(parent) {
@@ -143,22 +210,73 @@ protected:
       QWidget::mousePressEvent(e);
       return;
     }
-    const QRect target = targetRect();
-    const QSize ref = referenceSize();
-    if (!target.isValid() || target.width() <= 0 || target.height() <= 0 ||
-        ref.width() <= 0 || ref.height() <= 0)
+    setFocus(Qt::MouseFocusReason);
+    int px = 0;
+    int py = 0;
+    if (!mapToViewport(e->position(), px, py))
       return;
-    const QPointF pos = e->position();
-    if (!QRectF(target).contains(pos))
-      return;
-    const double rx = (pos.x() - target.x()) / double(target.width());
-    const double ry = (pos.y() - target.y()) / double(target.height());
-    const int px =
-        qBound(0, int(std::lround(rx * ref.width())), qMax(0, ref.width() - 1));
-    const int py = qBound(0, int(std::lround(ry * ref.height())),
-                          qMax(0, ref.height() - 1));
     if (onClick)
       onClick(px, py);
+    e->accept();
+  }
+
+  void wheelEvent(QWheelEvent *e) override {
+    // Wheel input follows the pointer without stealing keyboard focus.
+    const Qt::KeyboardModifiers mods = e->modifiers();
+    if (mods & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) {
+      QWidget::wheelEvent(e);
+      return;
+    }
+    int px = 0;
+    int py = 0;
+    if (!mapToViewport(e->position(), px, py)) {
+      QWidget::wheelEvent(e);
+      return;
+    }
+    int dx = 0;
+    int dy = 0;
+    const QPoint pixelDelta = e->pixelDelta();
+    if (!pixelDelta.isNull()) {
+      dx = -pixelDelta.x();
+      dy = -pixelDelta.y();
+    } else {
+      const QPoint angleDelta = e->angleDelta();
+      if (!angleDelta.isNull()) {
+        dx = int(std::lround(-double(angleDelta.x()) * kWheelPixelsPerNotch /
+                             120.0));
+        dy = int(std::lround(-double(angleDelta.y()) * kWheelPixelsPerNotch /
+                             120.0));
+      }
+    }
+    dx = qBound(-kMaxWheelDelta, dx, kMaxWheelDelta);
+    dy = qBound(-kMaxWheelDelta, dy, kMaxWheelDelta);
+    if (dx == 0 && dy == 0) {
+      e->accept();
+      return;
+    }
+    if (onWheel)
+      onWheel(px, py, dx, dy);
+    e->accept();
+  }
+
+  void keyPressEvent(QKeyEvent *e) override {
+    if (!hasFocus()) {
+      QWidget::keyPressEvent(e);
+      return;
+    }
+    const Qt::KeyboardModifiers mods = e->modifiers();
+    if (mods & ~(Qt::ShiftModifier | Qt::KeypadModifier)) {
+      QWidget::keyPressEvent(e);
+      return;
+    }
+    const QString key = mapKeyEvent(e);
+    if (key.isEmpty()) {
+      QWidget::keyPressEvent(e);
+      return;
+    }
+    const bool shift = (mods & Qt::ShiftModifier) != 0;
+    if (onKey)
+      onKey(key, shift);
     e->accept();
   }
 
@@ -172,6 +290,7 @@ protected:
 class EngineTab final : public QWidget {
   QProcess *proc_ = nullptr;
   QTimer *resizeTimer_ = nullptr;
+  QTimer *wheelTimer_ = nullptr;
   QLabel *badgeLabel_ = nullptr;
   QLabel *titleLabel_ = nullptr;
   QLabel *urlLabel_ = nullptr;
@@ -193,6 +312,11 @@ class EngineTab final : public QWidget {
   bool closing_ = false;
   int lastSentWidth_ = kInitialViewportWidth;
   int lastSentHeight_ = kInitialViewportHeight;
+  bool hasPendingWheel_ = false;
+  int pendingWheelX_ = 0;
+  int pendingWheelY_ = 0;
+  int pendingWheelDx_ = 0;
+  int pendingWheelDy_ = 0;
 
   void notifyStateChanged() {
     updateHeader();
@@ -246,6 +370,62 @@ class EngineTab final : public QWidget {
       return false;
     }
     return true;
+  }
+
+  bool sendInputCommand(const QJsonObject &cmd) {
+    if (!processActive_ || !loadSent_ || closing_ || !proc_ ||
+        proc_->state() != QProcess::Running)
+      return false;
+    if (proc_->bytesToWrite() >= kMaxPendingWriteBytes)
+      return false;
+    return sendCommand(cmd);
+  }
+
+  void clearPendingWheel() {
+    hasPendingWheel_ = false;
+    pendingWheelX_ = 0;
+    pendingWheelY_ = 0;
+    pendingWheelDx_ = 0;
+    pendingWheelDy_ = 0;
+    if (wheelTimer_)
+      wheelTimer_->stop();
+  }
+
+  void flushPendingWheel() {
+    if (!hasPendingWheel_)
+      return;
+    const int x = pendingWheelX_;
+    const int y = pendingWheelY_;
+    const int dx = pendingWheelDx_;
+    const int dy = pendingWheelDy_;
+    hasPendingWheel_ = false;
+    pendingWheelDx_ = 0;
+    pendingWheelDy_ = 0;
+    if (dx == 0 && dy == 0)
+      return;
+    sendInputCommand(QJsonObject{
+        {"cmd", "wheel"}, {"x", x}, {"y", y}, {"dx", dx}, {"dy", dy}});
+  }
+
+  void handleWheel(int x, int y, int dx, int dy) {
+    if (!processActive_ || !loadSent_ || closing_)
+      return;
+    if (wheelTimer_ && !wheelTimer_->isActive() && !hasPendingWheel_) {
+      if (sendInputCommand(QJsonObject{
+              {"cmd", "wheel"}, {"x", x}, {"y", y}, {"dx", dx}, {"dy", dy}})) {
+        wheelTimer_->start(kWheelCoalesceMs);
+      }
+      return;
+    }
+    pendingWheelX_ = x;
+    pendingWheelY_ = y;
+    pendingWheelDx_ =
+        qBound(-kMaxWheelDelta, pendingWheelDx_ + dx, kMaxWheelDelta);
+    pendingWheelDy_ =
+        qBound(-kMaxWheelDelta, pendingWheelDy_ + dy, kMaxWheelDelta);
+    hasPendingWheel_ = (pendingWheelDx_ != 0 || pendingWheelDy_ != 0);
+    if (wheelTimer_ && !wheelTimer_->isActive() && hasPendingWheel_)
+      wheelTimer_->start(kWheelCoalesceMs);
   }
 
   void sendResizeIfNeeded() {
@@ -496,6 +676,7 @@ public:
         return;
       }
       restartButton_->hide();
+      clearPendingWheel();
       initialUrl_ = target;
       stdoutBuf_.clear();
       currentTitle_.clear();
@@ -509,8 +690,16 @@ public:
 
     canvas_ = new EngineCanvas(this);
     canvas_->onClick = [this](int x, int y) {
-      if (processActive_ && loadSent_ && !closing_)
-        sendCommand(QJsonObject{{"cmd", "click"}, {"x", x}, {"y", y}});
+      flushPendingWheel();
+      sendInputCommand(QJsonObject{{"cmd", "click"}, {"x", x}, {"y", y}});
+    };
+    canvas_->onWheel = [this](int x, int y, int dx, int dy) {
+      handleWheel(x, y, dx, dy);
+    };
+    canvas_->onKey = [this](const QString &key, bool shift) {
+      flushPendingWheel();
+      sendInputCommand(
+          QJsonObject{{"cmd", "key"}, {"key", key}, {"shift", shift}});
     };
     canvas_->onResize = [this](int, int) {
       if (loadSent_ && processActive_ && !closing_ && resizeTimer_)
@@ -522,6 +711,11 @@ public:
     resizeTimer_->setSingleShot(true);
     QObject::connect(resizeTimer_, &QTimer::timeout, this,
                      [this] { sendResizeIfNeeded(); });
+
+    wheelTimer_ = new QTimer(this);
+    wheelTimer_->setSingleShot(true);
+    QObject::connect(wheelTimer_, &QTimer::timeout, this,
+                     [this] { flushPendingWheel(); });
 
     updateHeader();
   }
@@ -581,6 +775,7 @@ public:
           processActive_ = false;
           loadSent_ = false;
           resizeTimer_->stop();
+          clearPendingWheel();
           canvas_->clearFrame();
           restartButton_->show();
           showError(
@@ -631,6 +826,7 @@ public:
     closing_ = true;
     if (resizeTimer_)
       resizeTimer_->stop();
+    clearPendingWheel();
     stdoutBuf_.clear();
     terminateHelperProcess();
   }
